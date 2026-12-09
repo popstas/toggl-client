@@ -44,6 +44,7 @@ mod state;
 #[cfg(test)]
 mod test;
 mod time_entry;
+mod tray;
 mod updater;
 mod utils;
 mod widgets;
@@ -132,6 +133,7 @@ struct App {
     screen: Screen,
     window_id: Option<window::Id>,
     error: String,
+    tray: tray::Tray,
 }
 
 // There's one instance of this enum at a time, no need to box
@@ -160,6 +162,8 @@ enum Message {
     LoadedMore(Vec<TimeEntry>),
     Tick,
     Focus,
+    TrayClicked,
+    TrayToggle(window::Mode, Option<bool>),
     Quit,
     Reload,
     Logout(String),
@@ -194,7 +198,11 @@ static DEFAULT_ICON: LazyLock<window::Icon> = LazyLock::new(|| {
 impl App {
     pub fn new() -> (Self, Command<Message>) {
         (
-            Self::default(),
+            Self {
+                // `new` runs on the event loop thread, as the tray requires
+                tray: tray::Tray::new(),
+                ..Self::default()
+            },
             Command::batch(vec![
                 Command::perform(State::load(), Message::Loaded),
                 iced::window::get_latest().map(Message::WindowIdReceived),
@@ -211,14 +219,19 @@ impl App {
     }
 
     pub fn icon(&self) -> window::Icon {
-        if self.state.current_profile().running_entry.is_some() {
+        if self.is_running() {
             RUNNING_ICON.clone()
         } else {
             DEFAULT_ICON.clone()
         }
     }
 
+    fn is_running(&self) -> bool {
+        self.state.current_profile().running_entry.is_some()
+    }
+
     fn update_icon(&self) -> Command<Message> {
+        self.tray.set_running(self.is_running());
         self.window_id.map_or_else(Command::none, |id| {
             window::change_icon(id, self.icon())
         })
@@ -237,7 +250,14 @@ impl App {
             Message::Focus => {
                 if let Some(id) = self.window_id {
                     debug!("Received a focus request");
-                    return window::maximize::<()>(id, false)
+                    // The window may be hidden to the tray (Windows only)
+                    let show = if cfg!(windows) {
+                        window::change_mode(id, window::Mode::Windowed)
+                    } else {
+                        Command::none()
+                    };
+                    return show
+                        .chain(window::maximize::<()>(id, false))
                         .chain(window::gain_focus(id))
                         .map(|()| Message::Discarded);
                 }
@@ -248,6 +268,28 @@ impl App {
                         .await;
                     Message::Focus
                 });
+            }
+            Message::TrayClicked => {
+                if let Some(id) = self.window_id {
+                    return window::get_mode(id).then(move |mode| {
+                        window::get_minimized(id)
+                            .map(move |min| Message::TrayToggle(mode, min))
+                    });
+                }
+            }
+            Message::TrayToggle(mode, minimized) => {
+                if let Some(id) = self.window_id {
+                    if tray::should_hide(mode, minimized) {
+                        return window::change_mode(id, window::Mode::Hidden);
+                    }
+                    return window::change_mode::<()>(
+                        id,
+                        window::Mode::Windowed,
+                    )
+                    .chain(window::minimize(id, false))
+                    .chain(window::gain_focus(id))
+                    .map(|()| Message::Discarded);
+                }
             }
             Message::Quit => {
                 if let Some(id) = self.window_id {
@@ -893,6 +935,7 @@ impl App {
                     _ => None,
                 }
             }),
+            tray::clicks().map(|()| Message::TrayClicked),
             iced::Subscription::run_with_id(
                 0,
                 try_channel(1, run_lock::listener).map(|r| match r {
