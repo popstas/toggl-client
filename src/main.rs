@@ -33,7 +33,7 @@ use log::{debug, error, info};
 use screens::{LegalInfo, LegalInfoMessage};
 use state::{EntryEditAction, EntryEditInfo};
 use utils::{duration_to_hm, is_select_all_on_foreign_layout};
-use widgets::{default_button_text, menu_button, menu_icon};
+use widgets::{day_summary_style, default_button_text, menu_button, menu_icon};
 
 mod cli;
 mod customization;
@@ -802,14 +802,6 @@ impl App {
                 ]
             })
             .collect();
-        let summary_container_style = |theme: &iced::Theme| {
-            let color = theme.extended_palette().secondary.weak;
-            container::Style {
-                background: Some(color.color.into()),
-                text_color: Some(color.text),
-                ..container::Style::default()
-            }
-        };
         column(
             std::iter::once(
                 row!(
@@ -822,7 +814,7 @@ impl App {
                         top: TOP_OFFSET,
                         ..Padding::default()
                     })
-                    .style(summary_container_style),
+                    .style(day_summary_style),
                     container(text(duration_to_hms(
                         &chrono::Duration::seconds(total)
                     )))
@@ -832,7 +824,7 @@ impl App {
                         top: TOP_OFFSET,
                         ..Padding::default()
                     })
-                    .style(summary_container_style)
+                    .style(day_summary_style)
                 )
                 .into(),
             )

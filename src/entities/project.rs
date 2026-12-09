@@ -1,5 +1,6 @@
+use iced::alignment::Vertical;
 use iced::widget::text;
-use iced_aw::badge;
+use iced::Color;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -18,17 +19,43 @@ impl std::fmt::Display for ProjectId {
     }
 }
 
-/// Black on light backgrounds, white on dark ones.
-fn readable_text_color(background: iced::Color) -> iced::Color {
-    let luma = 0.114f32.mul_add(
-        background.b,
-        0.299f32.mul_add(background.r, 0.587 * background.g),
-    );
-    if luma > 0.5 {
-        iced::Color::BLACK
+/// Minimal WCAG contrast for small text.
+const MIN_CONTRAST: f32 = 4.5;
+
+fn contrast(a: Color, b: Color) -> f32 {
+    let luminance = |c: Color| {
+        let [red, green, blue, _] = c.into_linear();
+        0.0722f32.mul_add(blue, 0.2126f32.mul_add(red, 0.7152 * green))
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn mix(from: Color, to: Color, share: f32) -> Color {
+    Color::from_rgb(
+        (to.r - from.r).mul_add(share, from.r),
+        (to.g - from.g).mul_add(share, from.g),
+        (to.b - from.b).mul_add(share, from.b),
+    )
+}
+
+/// White or black, whichever is more visible on `background`.
+fn foreground_for(background: Color) -> Color {
+    if contrast(Color::WHITE, background) > contrast(Color::BLACK, background) {
+        Color::WHITE
     } else {
-        iced::Color::WHITE
+        Color::BLACK
     }
+}
+
+/// `color` itself if it is readable on `background`, otherwise lightened
+/// (or darkened) just enough to be.
+fn readable_on(color: Color, background: Color) -> Color {
+    let target = foreground_for(background);
+    (0u8..10)
+        .map(|step| mix(color, target, f32::from(step) / 10.0))
+        .find(|c| contrast(*c, background) >= MIN_CONTRAST)
+        .unwrap_or(target)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -96,41 +123,55 @@ impl MaybeProject {
         }
     }
 
-    pub fn project_badge<'a, T>(
+    /// Project name in the project color. `background` is what the text is
+    /// drawn on, `None` for the theme background.
+    pub fn project_badge<'a>(
         &self,
-    ) -> badge::Badge<'a, T, iced::Theme, iced::Renderer> {
-        if let Self::Some(project) = self {
-            let color = project.parsed_color();
-            let text_color = readable_text_color(color);
-            badge(text(project.name.clone()).size(10).line_height(1.0)).style(
-                move |_, _| badge::Style {
-                    background: color.into(),
-                    text_color,
-                    ..badge::Style::default()
-                },
-            )
-        } else {
-            badge(text("No project".to_owned()).size(10).line_height(1.0))
-                .style(iced_aw::style::badge::light)
-        }
-        .padding(5)
-        .height(22)
+        background: Option<Color>,
+    ) -> text::Text<'a> {
+        let (name, color) = match self {
+            Self::Some(p) => (p.name.clone(), Some(p.parsed_color())),
+            Self::None => ("No project".to_owned(), None),
+        };
+        text(name)
+            .size(12)
+            .height(22)
+            .align_y(Vertical::Center)
+            .wrapping(text::Wrapping::None)
+            .style(move |theme: &iced::Theme| {
+                let background =
+                    background.unwrap_or_else(|| theme.palette().background);
+                let color = color.map_or_else(
+                    || mix(foreground_for(background), background, 0.35),
+                    |c| readable_on(c, background),
+                );
+                text::Style { color: Some(color) }
+            })
     }
 }
 
 #[cfg(test)]
 mod test {
-    use super::readable_text_color;
+    use iced::{color, Color};
+
+    use super::{contrast, readable_on, MIN_CONTRAST};
 
     #[test]
-    fn badge_text_contrasts_with_background() {
-        assert_eq!(
-            readable_text_color(iced::color!(0x3a3a3a)),
-            iced::Color::WHITE
-        );
-        assert_eq!(
-            readable_text_color(iced::color!(0xf5c518)),
-            iced::Color::BLACK
-        );
+    fn readable_color_is_kept() {
+        let yellow = color!(0xf5c518);
+        assert_eq!(readable_on(yellow, color!(0x161616)), yellow);
+    }
+
+    #[test]
+    fn unreadable_color_is_adjusted() {
+        for (color, background) in [
+            (color!(0x525266), color!(0x161616)),
+            (color!(0x465bb3), color!(0x333333)),
+            (color!(0xc7af14), Color::WHITE),
+        ] {
+            let adjusted = readable_on(color, background);
+            assert_ne!(adjusted, color);
+            assert!(contrast(adjusted, background) >= MIN_CONTRAST);
+        }
     }
 }
