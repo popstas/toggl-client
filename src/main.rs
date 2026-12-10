@@ -16,6 +16,7 @@
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use clap::{crate_version, Parser as _};
 use entities::Preferences;
@@ -143,6 +144,8 @@ struct App {
     window_id: Option<window::Id>,
     error: String,
     tray: tray::Tray,
+    focused: bool,
+    unfocused_at: Option<Instant>,
 }
 
 // There's one instance of this enum at a time, no need to box
@@ -171,8 +174,10 @@ enum Message {
     LoadedMore(Vec<TimeEntry>),
     Tick,
     Focus,
-    TrayClicked,
-    TrayToggle(window::Mode, Option<bool>),
+    /// Carries when the tray icon was pressed.
+    TrayClicked(Instant),
+    TrayToggle(window::Mode, Option<bool>, Instant),
+    WindowFocused(bool),
     Quit,
     Reload,
     Logout(String),
@@ -290,17 +295,29 @@ impl App {
                     Message::Focus
                 });
             }
-            Message::TrayClicked => {
+            Message::WindowFocused(focused) => {
+                self.focused = focused;
+                if !focused {
+                    self.unfocused_at = Some(Instant::now());
+                }
+            }
+            Message::TrayClicked(pressed_at) => {
                 if let Some(id) = self.window_id {
                     return window::get_mode(id).then(move |mode| {
-                        window::get_minimized(id)
-                            .map(move |min| Message::TrayToggle(mode, min))
+                        window::get_minimized(id).map(move |min| {
+                            Message::TrayToggle(mode, min, pressed_at)
+                        })
                     });
                 }
             }
-            Message::TrayToggle(mode, minimized) => {
+            Message::TrayToggle(mode, minimized, pressed_at) => {
                 if let Some(id) = self.window_id {
-                    if tray::should_hide(mode, minimized) {
+                    let focused = tray::was_focused(
+                        self.focused,
+                        self.unfocused_at,
+                        pressed_at,
+                    );
+                    if tray::should_hide(mode, minimized, focused) {
                         return window::change_mode(id, window::Mode::Hidden);
                     }
                     return window::change_mode::<()>(
@@ -975,7 +992,16 @@ impl App {
                     _ => None,
                 }
             }),
-            tray::clicks().map(|()| Message::TrayClicked),
+            tray::clicks().map(Message::TrayClicked),
+            iced::event::listen_with(|event, _status, _window| match event {
+                iced::Event::Window(window::Event::Focused) => {
+                    Some(Message::WindowFocused(true))
+                }
+                iced::Event::Window(window::Event::Unfocused) => {
+                    Some(Message::WindowFocused(false))
+                }
+                _ => None,
+            }),
             iced::Subscription::run_with_id(
                 0,
                 try_channel(1, run_lock::listener).map(|r| match r {

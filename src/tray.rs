@@ -1,6 +1,8 @@
 //! System tray icon (Windows only, see `Tray`); the icon drawing and the
 //! show/hide decision are platform-independent so they are tested everywhere.
 
+use std::time::{Duration, Instant};
+
 use iced::window;
 
 use crate::entities::Project;
@@ -63,10 +65,33 @@ pub fn icon_rgba(running: bool) -> Vec<u8> {
         .collect()
 }
 
-/// A tray click hides a window the user can see; a hidden or minimized
-/// window is brought back instead.
-pub fn should_hide(mode: window::Mode, minimized: Option<bool>) -> bool {
-    mode != window::Mode::Hidden && minimized != Some(true)
+/// How far apart losing focus and pressing the tray icon may be for the
+/// window to still count as focused at the press.
+const FOCUS_STEAL_GAP: Duration = Duration::from_millis(500);
+
+/// Was the window focused when the tray icon was pressed? Windows hands
+/// focus to the taskbar on the press itself, so a window that lost focus
+/// around the press time counts as focused.
+pub fn was_focused(
+    focused: bool,
+    unfocused_at: Option<Instant>,
+    pressed_at: Instant,
+) -> bool {
+    focused
+        || unfocused_at.is_some_and(|t| {
+            t.max(pressed_at).duration_since(t.min(pressed_at))
+                < FOCUS_STEAL_GAP
+        })
+}
+
+/// A tray click hides only a visible window that had focus; a window under
+/// others is brought to front, a hidden or minimized one is shown.
+pub fn should_hide(
+    mode: window::Mode,
+    minimized: Option<bool>,
+    focused: bool,
+) -> bool {
+    focused && mode != window::Mode::Hidden && minimized != Some(true)
 }
 
 #[cfg(windows)]
@@ -76,6 +101,9 @@ pub use stub::{clicks, Tray};
 
 #[cfg(windows)]
 mod imp {
+    use std::sync::{Mutex, PoisonError};
+    use std::time::Instant;
+
     use tokio::sync::Notify;
     use tray_icon::{
         Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder,
@@ -86,6 +114,12 @@ mod imp {
 
     /// Left clicks; clicks arriving before the UI reads them merge into one.
     static CLICKS: Notify = Notify::const_new();
+    /// When the left button went down on the icon: focus is lost by then.
+    static PRESSED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+    fn pressed_at() -> std::sync::MutexGuard<'static, Option<Instant>> {
+        PRESSED_AT.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     fn icon(running: bool) -> Option<Icon> {
         let size = u32::from(SIZE);
@@ -113,11 +147,16 @@ mod imp {
             TrayIconEvent::set_event_handler(Some(|event| {
                 if let TrayIconEvent::Click {
                     button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
+                    button_state,
                     ..
                 } = event
                 {
-                    CLICKS.notify_one();
+                    match button_state {
+                        MouseButtonState::Down => {
+                            *pressed_at() = Some(Instant::now());
+                        }
+                        MouseButtonState::Up => CLICKS.notify_one(),
+                    }
                 }
             }));
             let mut builder = TrayIconBuilder::new().with_tooltip(IDLE_TOOLTIP);
@@ -151,12 +190,14 @@ mod imp {
         }
     }
 
-    /// Emits on left-button clicks (on release) on the tray icon.
-    pub fn clicks() -> iced::Subscription<()> {
+    /// Emits on left-button clicks (on release) on the tray icon, with the
+    /// time the button was pressed.
+    pub fn clicks() -> iced::Subscription<Instant> {
         iced::Subscription::run(|| {
             iced::futures::stream::unfold((), |()| async {
                 CLICKS.notified().await;
-                Some(((), ()))
+                let at = pressed_at().take().unwrap_or_else(Instant::now);
+                Some((at, ()))
             })
         })
     }
@@ -179,7 +220,7 @@ mod stub {
         pub const fn set_tooltip(&self, _text: &str) {}
     }
 
-    pub fn clicks() -> iced::Subscription<()> {
+    pub fn clicks() -> iced::Subscription<std::time::Instant> {
         iced::Subscription::none()
     }
 }
@@ -213,13 +254,35 @@ mod tests {
     }
 
     #[test]
-    fn click_hides_only_a_visible_window() {
+    fn click_hides_only_a_visible_focused_window() {
         use window::Mode::*;
-        assert!(should_hide(Windowed, Some(false)));
-        assert!(should_hide(Fullscreen, None));
-        assert!(!should_hide(Windowed, Some(true)), "minimized -> show");
-        assert!(!should_hide(Hidden, Some(false)), "hidden -> show");
-        assert!(!should_hide(Hidden, None));
+        assert!(should_hide(Windowed, Some(false), true));
+        assert!(should_hide(Fullscreen, None, true));
+        assert!(
+            !should_hide(Windowed, Some(false), false),
+            "behind -> front"
+        );
+        assert!(
+            !should_hide(Windowed, Some(true), true),
+            "minimized -> show"
+        );
+        assert!(!should_hide(Hidden, Some(false), true), "hidden -> show");
+        assert!(!should_hide(Hidden, None, false));
+    }
+
+    #[test]
+    fn focus_lost_around_the_press_still_counts() {
+        let press = Instant::now() + Duration::from_secs(10);
+        let ms = Duration::from_millis;
+        let before = |d| press.checked_sub(ms(d));
+        assert!(was_focused(true, None, press));
+        assert!(!was_focused(false, None, press));
+        // The taskbar takes focus on the press; the app may see it a bit
+        // before or after the press time
+        assert!(was_focused(false, before(20), press));
+        assert!(was_focused(false, Some(press + ms(20)), press));
+        assert!(!was_focused(false, before(2000), press));
+        assert!(!was_focused(false, Some(press + ms(2000)), press));
     }
 
     fn entry(description: Option<&str>, project: Option<u64>) -> TimeEntry {
