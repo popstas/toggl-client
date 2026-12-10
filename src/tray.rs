@@ -3,10 +3,16 @@
 
 use iced::window;
 
+use crate::entities::Project;
+use crate::time_entry::TimeEntry;
+
 pub const SIZE: u16 = 32;
 /// Dracula primary, matches the dark theme accent.
 pub const RUNNING_COLOR: [u8; 3] = [0xbd, 0x93, 0xf9];
 pub const IDLE_COLOR: [u8; 3] = [0x9a, 0x9a, 0x9a];
+const IDLE_TOOLTIP: &str = "Toggl Tracker";
+/// Windows truncates longer tray tooltips; counted in UTF-16 units.
+const TOOLTIP_LIMIT: usize = 127;
 
 pub const fn color(running: bool) -> [u8; 3] {
     if running {
@@ -14,6 +20,30 @@ pub const fn color(running: bool) -> [u8; 3] {
     } else {
         IDLE_COLOR
     }
+}
+
+/// Tray hover text: what is being tracked right now.
+pub fn tooltip(running: Option<&TimeEntry>, projects: &[Project]) -> String {
+    let Some(entry) = running else {
+        return IDLE_TOOLTIP.to_owned();
+    };
+    let description = entry
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .unwrap_or("(no description)");
+    let text = Option::<Project>::from(entry.project(projects)).map_or_else(
+        || description.to_owned(),
+        |p| format!("{description} — {}", p.name),
+    );
+    let mut units = 0;
+    text.chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= TOOLTIP_LIMIT
+        })
+        .collect()
 }
 
 /// Filled anti-aliased circle, `SIZE`x`SIZE` RGBA.
@@ -52,7 +82,7 @@ mod imp {
         TrayIconEvent,
     };
 
-    use super::{icon_rgba, SIZE};
+    use super::{icon_rgba, IDLE_TOOLTIP, SIZE};
 
     /// Left clicks; clicks arriving before the UI reads them merge into one.
     static CLICKS: Notify = Notify::const_new();
@@ -90,8 +120,7 @@ mod imp {
                     CLICKS.notify_one();
                 }
             }));
-            let mut builder =
-                TrayIconBuilder::new().with_tooltip("Toggl Tracker");
+            let mut builder = TrayIconBuilder::new().with_tooltip(IDLE_TOOLTIP);
             if let Some(icon) = icon(false) {
                 builder = builder.with_icon(icon);
             }
@@ -109,6 +138,14 @@ mod imp {
             if let Some(tray) = &self.0 {
                 if let Err(e) = tray.set_icon(icon(running)) {
                     log::error!("Failed to update tray icon: {e}");
+                }
+            }
+        }
+
+        pub fn set_tooltip(&self, text: &str) {
+            if let Some(tray) = &self.0 {
+                if let Err(e) = tray.set_tooltip(Some(text)) {
+                    log::error!("Failed to update tray tooltip: {e}");
                 }
             }
         }
@@ -137,6 +174,9 @@ mod stub {
 
         #[expect(clippy::unused_self)]
         pub const fn set_running(&self, _running: bool) {}
+
+        #[expect(clippy::unused_self)]
+        pub const fn set_tooltip(&self, _text: &str) {}
     }
 
     pub fn clicks() -> iced::Subscription<()> {
@@ -147,6 +187,7 @@ mod stub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entities::ProjectId;
 
     fn pixel(rgba: &[u8], x: u16, y: u16) -> &[u8] {
         let i = (usize::from(y) * usize::from(SIZE) + usize::from(x)) * 4;
@@ -179,5 +220,38 @@ mod tests {
         assert!(!should_hide(Windowed, Some(true)), "minimized -> show");
         assert!(!should_hide(Hidden, Some(false)), "hidden -> show");
         assert!(!should_hide(Hidden, None));
+    }
+
+    fn entry(description: Option<&str>, project: Option<u64>) -> TimeEntry {
+        TimeEntry {
+            description: description.map(str::to_owned),
+            project_id: project.map(ProjectId::new),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn tooltip_names_the_running_entry() {
+        let projects = [Project {
+            id: ProjectId::new(1),
+            name: "Work".to_owned(),
+            active: true,
+            color: "#000000".to_owned(),
+        }];
+        let tip = |d, p| tooltip(Some(&entry(d, p)), &projects);
+        assert_eq!(tooltip(None, &projects), "Toggl Tracker");
+        assert_eq!(tip(Some("Fix bug"), None), "Fix bug");
+        assert_eq!(tip(Some("Fix bug"), Some(1)), "Fix bug — Work");
+        assert_eq!(tip(Some("Fix bug"), Some(2)), "Fix bug");
+        assert_eq!(tip(None, None), "(no description)");
+        assert_eq!(tip(Some("  "), Some(1)), "(no description) — Work");
+    }
+
+    #[test]
+    fn tooltip_fits_the_windows_limit_in_utf16() {
+        let tip = |d: &str| tooltip(Some(&entry(Some(d), None)), &[]);
+        assert_eq!(tip(&"я".repeat(200)), "я".repeat(127));
+        // Each emoji takes two UTF-16 units: 63 fit, the 64th is not split
+        assert_eq!(tip(&"🦀".repeat(100)), "🦀".repeat(63));
     }
 }

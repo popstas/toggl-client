@@ -241,6 +241,11 @@ impl App {
                 .drop_stale_edit(running.map(|e| e.id));
         }
         self.tray.set_running(self.is_running());
+        let profile = self.state.current_profile();
+        self.tray.set_tooltip(&tray::tooltip(
+            profile.running_entry.as_ref(),
+            &profile.projects,
+        ));
         self.window_id.map_or_else(Command::none, |id| {
             window::change_icon(id, self.icon())
         })
@@ -339,6 +344,11 @@ impl App {
                 });
             }
             Message::LogoutDone | Message::NewProfile => {
+                // Do not leave the logged out user's entry in the tray
+                if matches!(message, Message::LogoutDone) {
+                    self.tray.set_running(false);
+                    self.tray.set_tooltip(&tray::tooltip(None, &[]));
+                }
                 self.screen = Screen::Unauthed(LoginScreen::new());
             }
             Message::Error(e) => {
