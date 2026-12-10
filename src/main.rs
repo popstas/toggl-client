@@ -366,7 +366,11 @@ impl App {
                 }
                 let api_token = state.api_token();
                 self.state = *state;
-                return Command::future(Self::load_everything(api_token));
+                // Show a persisted running entry even if the fetch fails
+                return Command::batch(vec![
+                    self.update_icon(),
+                    Command::future(Self::load_everything(api_token)),
+                ]);
             }
             Message::Loaded(Err(ref e)) => {
                 error!("Failed to load state file: {e}");
