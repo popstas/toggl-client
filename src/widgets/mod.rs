@@ -1,5 +1,6 @@
 use iced::alignment::Horizontal;
-use iced::widget::{button, text, Container};
+use iced::widget::{button, container, rule, text, Container};
+use iced::Color;
 use iced_fonts::bootstrap::icon_to_string;
 use iced_fonts::{Bootstrap, BOOTSTRAP_FONT};
 
@@ -25,11 +26,61 @@ pub fn icon_text<'a>(icon: Bootstrap) -> text::Text<'a> {
 }
 
 pub fn icon_button<'a, T>(icon: Bootstrap) -> button::Button<'a, T> {
+    // `text.align_x` on purpose: the glyph is wider than the padded button, and
+    // only text alignment centers the overflow. Hover redraws the whole button,
+    // so the tiny-skia damage bug (see `project_badge`) does not show here.
     button(
         icon_text(icon)
             .align_x(Horizontal::Center)
             .width(iced::Length::Fill),
     )
+}
+
+fn dark_day_background(theme: &iced::Theme) -> Color {
+    let base = theme.extended_palette().background.base.color;
+    Color::from_rgb(base.r * 0.6, base.g * 0.6, base.b * 0.6)
+}
+
+/// Line between history entries: same color as the day header in dark themes.
+pub fn entry_separator_style(theme: &iced::Theme) -> rule::Style {
+    let mut style = rule::default(theme);
+    if theme.extended_palette().is_dark {
+        style.color = dark_day_background(theme);
+    }
+    style
+}
+
+/// Day header in the history: darker than the window in dark themes.
+pub fn day_summary_style(theme: &iced::Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    let (background, text_color) = if palette.is_dark {
+        (dark_day_background(theme), Color::WHITE)
+    } else {
+        (palette.secondary.weak.color, palette.secondary.weak.text)
+    };
+    container::Style {
+        background: Some(background.into()),
+        text_color: Some(text_color),
+        ..container::Style::default()
+    }
+}
+
+/// A bare icon in the primary color, with a tinted background on hover.
+pub fn play_button(
+    theme: &iced::Theme,
+    status: button::Status,
+) -> button::Style {
+    let primary = theme.extended_palette().primary;
+    let mut style = button::Style {
+        text_color: primary.base.color,
+        ..button::Style::default()
+    };
+    if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+        style.text_color = primary.strong.color;
+        style.background = Some(primary.base.color.scale_alpha(0.2).into());
+        style.border.radius = 2.0.into();
+    }
+    style
 }
 
 pub fn close_button<'a, T: Clone + 'a>(message: T) -> Container<'a, T> {
@@ -54,4 +105,40 @@ pub fn link<'a, T: Clone + 'a>(
         })
         .on_press(after_open(url))
         .padding([0, 0])
+}
+
+#[cfg(test)]
+mod test {
+    use iced::{Color, Theme};
+
+    use super::{day_summary_style, entry_separator_style};
+
+    #[test]
+    fn day_summary_is_darker_than_window_only_in_dark_theme() {
+        let dark = day_summary_style(&Theme::Dracula);
+        let window = Theme::Dracula.palette().background;
+        let Some(iced::Background::Color(background)) = dark.background else {
+            panic!("no background");
+        };
+        assert!(background.r < window.r && background.b < window.b);
+        assert_eq!(dark.text_color, Some(Color::WHITE));
+
+        let light = day_summary_style(&Theme::Light);
+        let weak = Theme::Light.extended_palette().secondary.weak;
+        assert_eq!(light.background, Some(weak.color.into()));
+        assert_eq!(light.text_color, Some(weak.text));
+    }
+
+    #[test]
+    fn separator_matches_day_header_only_in_dark_theme() {
+        let dark = entry_separator_style(&Theme::Dracula);
+        assert_eq!(
+            day_summary_style(&Theme::Dracula).background,
+            Some(dark.color.into())
+        );
+        assert_eq!(
+            entry_separator_style(&Theme::Light).color,
+            iced::widget::rule::default(&Theme::Light).color
+        );
+    }
 }

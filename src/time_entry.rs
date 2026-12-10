@@ -1,13 +1,13 @@
 use chrono::{DateTime, Duration, Local};
 use iced::alignment::Vertical;
-use iced::widget::{button, column, row, text};
+use iced::widget::{button, column, container, row, text};
 use iced::{Element, Length};
 use log::debug;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::entities::{MaybeProject, Project, ProjectId, WorkspaceId};
 use crate::utils::{duration_to_hms, maybe_vec_deserialize, Client, NetResult};
-use crate::widgets::icon_button;
+use crate::widgets::{icon_button, play_button};
 
 fn datetime_serialize_utc<S: Serializer>(
     x: &DateTime<Local>,
@@ -233,13 +233,15 @@ impl TimeEntry {
                     text(name)
                         .width(Length::Fill)
                         .wrapping(text::Wrapping::None),
-                    project.project_badge()
+                    project.project_badge(None)
                 ],
-                icon_button(iced_fonts::Bootstrap::Copy)
-                    .style(button::primary)
+                icon_button(iced_fonts::Bootstrap::PlayFill)
+                    .style(play_button)
                     .on_press_with(|| TimeEntryMessage::Duplicate(self.clone()))
                     .width(28),
-                text(self.duration_string()).width(Length::Fixed(50f32))
+                // The right edge matches the day total, see `day_group`.
+                // 50 is too narrow for 10+ hours.
+                container(text(self.duration_string())).align_right(60)
             ]
             .spacing(10)
             .padding(iced::Padding {

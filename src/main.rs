@@ -17,7 +17,6 @@ use std::sync::LazyLock;
 
 use clap::{crate_version, Parser as _};
 use entities::Preferences;
-use iced::alignment::Horizontal;
 use iced::futures::StreamExt as _;
 use iced::keyboard::key::Named as NamedKey;
 use iced::stream::try_channel;
@@ -33,7 +32,10 @@ use log::{debug, error, info};
 use screens::{LegalInfo, LegalInfoMessage};
 use state::{EntryEditAction, EntryEditInfo};
 use utils::{duration_to_hm, is_select_all_on_foreign_layout};
-use widgets::{default_button_text, menu_button, menu_icon};
+use widgets::{
+    day_summary_style, default_button_text, entry_separator_style, menu_button,
+    menu_icon,
+};
 
 mod cli;
 mod customization;
@@ -775,9 +777,11 @@ impl App {
             duration_to_hm(&self.state.current_profile().week_total());
         menu::Item::new(
             menu_button(
-                default_button_text(&format!("Week total: {duration}",))
-                    .align_x(Horizontal::Right)
-                    .width(iced::Length::Fill),
+                // Not `text.align_x`, see `MaybeProject::project_badge`
+                container(default_button_text(&format!(
+                    "Week total: {duration}",
+                )))
+                .align_right(iced::Length::Fill),
                 None,
             )
             .style(|theme, _| button::text(theme, button::Status::Active)),
@@ -789,27 +793,20 @@ impl App {
         start: chrono::NaiveDate,
         tasks: impl Iterator<Item = &'a TimeEntry>,
     ) -> Element<'a, Message> {
-        const TOP_OFFSET: f32 = 8.0;
+        const V_PADDING: f32 = 4.0;
 
         let mut total = 0i64;
-        let tasks_rendered: Vec<_> = tasks
-            .inspect(|task| total += task.duration)
-            .flat_map(|task| {
-                vec![
-                    task.view(&self.state.current_profile().projects)
-                        .map(Message::TimeEntryProxy),
-                    horizontal_rule(0.5).into(),
-                ]
+        let entries =
+            tasks.inspect(|task| total += task.duration).map(|task| {
+                task.view(&self.state.current_profile().projects)
+                    .map(Message::TimeEntryProxy)
+            });
+        // Only between entries: the next day header needs no rule above it
+        let tasks_rendered: Vec<_> =
+            itertools::Itertools::intersperse_with(entries, || {
+                horizontal_rule(0.5).style(entry_separator_style).into()
             })
             .collect();
-        let summary_container_style = |theme: &iced::Theme| {
-            let color = theme.extended_palette().secondary.weak;
-            container::Style {
-                background: Some(color.color.into()),
-                text_color: Some(color.text),
-                ..container::Style::default()
-            }
-        };
         column(
             std::iter::once(
                 row!(
@@ -819,20 +816,22 @@ impl App {
                     .align_left(iced::Length::Shrink)
                     .padding(Padding {
                         left: 10.0,
-                        top: TOP_OFFSET,
+                        top: V_PADDING,
+                        bottom: V_PADDING,
                         ..Padding::default()
                     })
-                    .style(summary_container_style),
+                    .style(day_summary_style),
                     container(text(duration_to_hms(
                         &chrono::Duration::seconds(total)
                     )))
                     .align_right(iced::Length::Fill)
                     .padding(Padding {
                         right: 20.0,
-                        top: TOP_OFFSET,
+                        top: V_PADDING,
+                        bottom: V_PADDING,
                         ..Padding::default()
                     })
-                    .style(summary_container_style)
+                    .style(day_summary_style)
                 )
                 .into(),
             )

@@ -15,7 +15,6 @@ pub fn menu_icon<'a, T>(icon: Bootstrap) -> button::Button<'a, T> {
     button(
         icon_text(icon)
             .size(MENU_TEXT_SIZE)
-            .align_x(iced::alignment::Horizontal::Center)
             .width(iced::Length::Shrink),
     )
 }

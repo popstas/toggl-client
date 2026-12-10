@@ -62,8 +62,9 @@ impl CustomWidget<RunningEntryMessage> for RunningEntry {
                     ))
                     .clip(true),
                 column![
-                    text(duration).width(Length::Fixed(50f32)),
-                    container(project.project_badge()),
+                    // 50 is too narrow for 10+ hours
+                    container(text(duration)).align_right(60),
+                    project.project_badge(Some(iced::color!(0x161616))),
                 ]
                 .align_x(Horizontal::Right)
                 .padding([4, 0]),
@@ -238,10 +239,11 @@ impl RunningEntry {
             .enumerate()
             .map(|(i, entry)| {
                 let highlighted = self.highlighted == Some(i);
-                let mut meta =
-                    row![entry.project(&profile.projects).project_badge()]
-                        .spacing(6)
-                        .align_y(Vertical::Center);
+                let mut meta = row![entry
+                    .project(&profile.projects)
+                    .project_badge(Some(SUGGESTION_HIGHLIGHT))]
+                .spacing(6)
+                .align_y(Vertical::Center);
                 if !entry.tags.is_empty() {
                     meta = meta.push(
                         text(entry.tags.join(", "))
@@ -256,7 +258,7 @@ impl RunningEntry {
                 ])
                 .style(move |_, status| {
                     let background = if highlighted {
-                        iced::color!(0x333333)
+                        SUGGESTION_HIGHLIGHT
                     } else if matches!(
                         status,
                         button::Status::Hovered | button::Status::Pressed
@@ -316,6 +318,9 @@ impl RunningEntry {
 }
 
 pub const SUGGESTION_LIMIT: usize = 7;
+/// The lightest suggestion background, so text readable on it is readable on
+/// the others too.
+const SUGGESTION_HIGHLIGHT: iced::Color = iced::color!(0x333333);
 
 /// Past entries whose description contains `query`, newest first,
 /// deduplicated by (description, project, tags).
