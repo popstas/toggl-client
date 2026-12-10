@@ -170,7 +170,7 @@ impl TagEditor {
         };
         container(
             row![
-                Text::new(name.clone()).center(),
+                Text::new(name.clone()),
                 icon_button(iced_fonts::Bootstrap::X)
                     .style(button::text)
                     .width(12.0)

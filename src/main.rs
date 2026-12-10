@@ -17,7 +17,6 @@ use std::sync::LazyLock;
 
 use clap::{crate_version, Parser as _};
 use entities::Preferences;
-use iced::alignment::Horizontal;
 use iced::futures::StreamExt as _;
 use iced::keyboard::key::Named as NamedKey;
 use iced::stream::try_channel;
@@ -775,9 +774,11 @@ impl App {
             duration_to_hm(&self.state.current_profile().week_total());
         menu::Item::new(
             menu_button(
-                default_button_text(&format!("Week total: {duration}",))
-                    .align_x(Horizontal::Right)
-                    .width(iced::Length::Fill),
+                // Not `text.align_x`, see `MaybeProject::project_badge`
+                container(default_button_text(&format!(
+                    "Week total: {duration}",
+                )))
+                .align_right(iced::Length::Fill),
                 None,
             )
             .style(|theme, _| button::text(theme, button::Status::Active)),

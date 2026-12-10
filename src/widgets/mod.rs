@@ -26,6 +26,9 @@ pub fn icon_text<'a>(icon: Bootstrap) -> text::Text<'a> {
 }
 
 pub fn icon_button<'a, T>(icon: Bootstrap) -> button::Button<'a, T> {
+    // `text.align_x` on purpose: the glyph is wider than the padded button, and
+    // only text alignment centers the overflow. Hover redraws the whole button,
+    // so the tiny-skia damage bug (see `project_badge`) does not show here.
     button(
         icon_text(icon)
             .align_x(Horizontal::Center)
