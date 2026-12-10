@@ -24,9 +24,8 @@ struct EditorHistory {
 
 impl TextEditorExt {
     pub fn new(text: Option<&impl ToString>) -> Self {
-        let original_text = text
-            .map(std::string::ToString::to_string)
-            .unwrap_or_default();
+        let original_text =
+            text.map_or_else(String::new, std::string::ToString::to_string);
         Self {
             content: Content::with_text(&original_text),
             history: vec![],
@@ -113,10 +112,7 @@ impl CustomWidget<TextEditorMessage> for TextEditorExt {
                         break;
                     }
                 }
-                loop {
-                    let Some(entry) = self.history.last() else {
-                        break;
-                    };
+                while let Some(entry) = self.history.last() {
                     if entry.action.is_edit() {
                         break;
                     }

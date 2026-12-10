@@ -665,7 +665,7 @@ mod test_updates {
                 assert!(res.is_err());
                 // state unmodified
             } else {
-                assert!(state.time_entries.is_empty());
+                assert_eq!(state.time_entries.len(), 0);
                 assert_eq!(state.running_entry, Some(entry(now, 21, None, 1)));
             }
         }

@@ -618,8 +618,8 @@ mod test {
     #[test]
     fn empty_or_blank_query_gives_nothing() {
         let es = [e(1, Some("a"), None, &[])];
-        assert!(suggestions(&es, "", 7).is_empty());
-        assert!(suggestions(&es, "   ", 7).is_empty());
+        assert_eq!(suggestions(&es, "", 7).len(), 0);
+        assert_eq!(suggestions(&es, "   ", 7).len(), 0);
     }
 
     #[test]
@@ -704,7 +704,7 @@ mod test {
 
     #[test]
     fn edit_draft_resets_highlight() {
-        let es = [e(1, Some("abc"), None, &[]), e(2, Some("abd"), None, &[])];
+        let es = [e(1, Some("abc"), None, &[]), e(2, Some("abz"), None, &[])];
         let mut w = RunningEntry {
             highlighted: Some(5),
             dismissed: true,
