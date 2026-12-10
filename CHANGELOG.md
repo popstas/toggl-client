@@ -6,6 +6,7 @@
 * change: no console window on Windows; release builds no longer print CLI output there
 * change: render with tiny-skia by default to use much less memory; set `ICED_BACKEND=wgpu` to get GPU rendering back
 * feature: tray icon on Windows: purple while an entry is running, a click hides or shows the window
+* change: a tray click brings a window that is behind others to front instead of hiding it
 * bugfix: refresh icon (activity indicator) and clear error on profile change
 * bugfix: find the running entry even if it started before finished ones
 
