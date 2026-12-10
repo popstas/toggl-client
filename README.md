@@ -82,6 +82,10 @@ cd toggl
 cargo install --path .
 ```
 
+To build the Windows installer, run `cargo build --release` and then
+`iscc installer\toggl-tracker.iss` ([Inno Setup 6](https://jrsoftware.org/isinfo.php))
+from the repository root; the result is in `target\installer`.
+
 ## TODO
 
 A few more things would be nice to implement:
