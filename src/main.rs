@@ -32,7 +32,10 @@ use log::{debug, error, info};
 use screens::{LegalInfo, LegalInfoMessage};
 use state::{EntryEditAction, EntryEditInfo};
 use utils::{duration_to_hm, is_select_all_on_foreign_layout};
-use widgets::{day_summary_style, default_button_text, menu_button, menu_icon};
+use widgets::{
+    day_summary_style, default_button_text, entry_separator_style, menu_button,
+    menu_icon,
+};
 
 mod cli;
 mod customization;
@@ -790,17 +793,18 @@ impl App {
         start: chrono::NaiveDate,
         tasks: impl Iterator<Item = &'a TimeEntry>,
     ) -> Element<'a, Message> {
-        const TOP_OFFSET: f32 = 8.0;
+        const V_PADDING: f32 = 4.0;
 
         let mut total = 0i64;
-        let tasks_rendered: Vec<_> = tasks
-            .inspect(|task| total += task.duration)
-            .flat_map(|task| {
-                vec![
-                    task.view(&self.state.current_profile().projects)
-                        .map(Message::TimeEntryProxy),
-                    horizontal_rule(0.5).into(),
-                ]
+        let entries =
+            tasks.inspect(|task| total += task.duration).map(|task| {
+                task.view(&self.state.current_profile().projects)
+                    .map(Message::TimeEntryProxy)
+            });
+        // Only between entries: the next day header needs no rule above it
+        let tasks_rendered: Vec<_> =
+            itertools::Itertools::intersperse_with(entries, || {
+                horizontal_rule(0.5).style(entry_separator_style).into()
             })
             .collect();
         column(
@@ -812,7 +816,8 @@ impl App {
                     .align_left(iced::Length::Shrink)
                     .padding(Padding {
                         left: 10.0,
-                        top: TOP_OFFSET,
+                        top: V_PADDING,
+                        bottom: V_PADDING,
                         ..Padding::default()
                     })
                     .style(day_summary_style),
@@ -822,7 +827,8 @@ impl App {
                     .align_right(iced::Length::Fill)
                     .padding(Padding {
                         right: 20.0,
-                        top: TOP_OFFSET,
+                        top: V_PADDING,
+                        bottom: V_PADDING,
                         ..Padding::default()
                     })
                     .style(day_summary_style)

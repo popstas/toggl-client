@@ -1,5 +1,5 @@
 use iced::alignment::Horizontal;
-use iced::widget::{button, container, text, Container};
+use iced::widget::{button, container, rule, text, Container};
 use iced::Color;
 use iced_fonts::bootstrap::icon_to_string;
 use iced_fonts::{Bootstrap, BOOTSTRAP_FONT};
@@ -36,13 +36,25 @@ pub fn icon_button<'a, T>(icon: Bootstrap) -> button::Button<'a, T> {
     )
 }
 
+fn dark_day_background(theme: &iced::Theme) -> Color {
+    let base = theme.extended_palette().background.base.color;
+    Color::from_rgb(base.r * 0.6, base.g * 0.6, base.b * 0.6)
+}
+
+/// Line between history entries: same color as the day header in dark themes.
+pub fn entry_separator_style(theme: &iced::Theme) -> rule::Style {
+    let mut style = rule::default(theme);
+    if theme.extended_palette().is_dark {
+        style.color = dark_day_background(theme);
+    }
+    style
+}
+
 /// Day header in the history: darker than the window in dark themes.
 pub fn day_summary_style(theme: &iced::Theme) -> container::Style {
     let palette = theme.extended_palette();
     let (background, text_color) = if palette.is_dark {
-        let base = palette.background.base.color;
-        let darker = Color::from_rgb(base.r * 0.6, base.g * 0.6, base.b * 0.6);
-        (darker, Color::WHITE)
+        (dark_day_background(theme), Color::WHITE)
     } else {
         (palette.secondary.weak.color, palette.secondary.weak.text)
     };
@@ -99,7 +111,7 @@ pub fn link<'a, T: Clone + 'a>(
 mod test {
     use iced::{Color, Theme};
 
-    use super::day_summary_style;
+    use super::{day_summary_style, entry_separator_style};
 
     #[test]
     fn day_summary_is_darker_than_window_only_in_dark_theme() {
@@ -115,5 +127,18 @@ mod test {
         let weak = Theme::Light.extended_palette().secondary.weak;
         assert_eq!(light.background, Some(weak.color.into()));
         assert_eq!(light.text_color, Some(weak.text));
+    }
+
+    #[test]
+    fn separator_matches_day_header_only_in_dark_theme() {
+        let dark = entry_separator_style(&Theme::Dracula);
+        assert_eq!(
+            day_summary_style(&Theme::Dracula).background,
+            Some(dark.color.into())
+        );
+        assert_eq!(
+            entry_separator_style(&Theme::Light).color,
+            iced::widget::rule::default(&Theme::Light).color
+        );
     }
 }
