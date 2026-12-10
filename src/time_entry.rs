@@ -103,6 +103,16 @@ impl TimeEntry {
             .await
     }
 
+    /// This running entry moved so that it has lasted `elapsed` by `now`.
+    pub fn restarted(&self, elapsed: Duration, now: DateTime<Local>) -> Self {
+        Self {
+            start: now - elapsed,
+            // The API's marker of a running entry, along with a null `stop`
+            duration: -1,
+            ..self.clone()
+        }
+    }
+
     pub async fn stop(&self, client: &Client) -> NetResult<Self> {
         debug!("Stopping a time entry {}...", self.id);
         assert!(
@@ -354,6 +364,22 @@ mod test {
         TimeEntry::load(last.map(|e| e.start), &client)
             .await
             .expect("get older");
+    }
+
+    #[test]
+    fn restarted_entry_stays_running() {
+        let now = chrono::Local::now();
+        let entry = TimeEntry {
+            id: 7,
+            duration: -1700000000,
+            ..Default::default()
+        };
+        let changed = entry.restarted(chrono::Duration::minutes(83), now);
+        assert_eq!(changed.id, 7);
+        assert_eq!(changed.start, now - chrono::Duration::minutes(83));
+        let v = serde_json::to_value(&changed).expect("serialize");
+        assert_eq!(v["duration"], -1);
+        assert_eq!(v["stop"], serde_json::Value::Null);
     }
 
     #[test]

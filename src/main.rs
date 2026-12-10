@@ -232,7 +232,14 @@ impl App {
         self.state.current_profile().running_entry.is_some()
     }
 
-    fn update_icon(&self) -> Command<Message> {
+    /// Called after every change of the running entry.
+    fn update_icon(&mut self) -> Command<Message> {
+        if let Screen::Loaded(temp_state) = &mut self.screen {
+            let running = self.state.current_profile().running_entry.as_ref();
+            temp_state
+                .running_entry_widget
+                .drop_stale_edit(running.map(|e| e.id));
+        }
         self.tray.set_running(self.is_running());
         self.window_id.map_or_else(Command::none, |id| {
             window::change_icon(id, self.icon())
@@ -918,6 +925,19 @@ impl App {
                 ) =>
                 {
                     Some(Message::SelectAllFocused)
+                }
+                _ => None,
+            }),
+            // A focused text input captures Esc, so `on_key_press` below
+            // never sees it
+            iced::event::listen_with(|event, status, _window| match event {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: Key::Named(NamedKey::Escape),
+                    ..
+                }) if status == iced::event::Status::Captured => {
+                    Some(Message::RunningEntryProxy(
+                        RunningEntryMessage::CancelDuration,
+                    ))
                 }
                 _ => None,
             }),

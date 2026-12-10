@@ -1,5 +1,6 @@
 ## 0.3.5 (unreleased)
 
+* feature: click the time of the running entry to edit its duration (`123` means 1h23m), the start time moves to match
 * feature: tray icon on Windows: purple while an entry is running, a click hides or shows the window
 * bugfix: refresh icon (activity indicator) and clear error on profile change
 

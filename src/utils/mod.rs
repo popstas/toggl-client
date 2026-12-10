@@ -5,10 +5,12 @@ use chrono::{
 use iced::keyboard::Modifiers;
 
 mod client;
+mod parse_duration;
 mod select_all;
 mod serde;
 
 pub use client::{Client, Result as NetResult};
+pub use parse_duration::parse_duration;
 pub use select_all::{is_select_all_on_foreign_layout, select_all_focused};
 pub use serde::maybe_vec_deserialize;
 
