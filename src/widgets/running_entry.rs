@@ -19,6 +19,8 @@ const DURATION_INPUT: &str = "running-duration";
 pub struct RunningEntry {
     /// Id of the entry whose duration is being typed, and the text so far.
     duration_edit: Option<(u64, String)>,
+    /// What that text was when the field opened.
+    duration_opened_with: String,
     draft_description: String,
     /// Index into the current suggestions; `None` means free text.
     highlighted: Option<usize>,
@@ -274,7 +276,9 @@ impl RunningEntry {
         let Some(entry) = &state.current_profile().running_entry else {
             return Command::none();
         };
-        self.duration_edit = Some((entry.id, entry.duration_string()));
+        self.duration_opened_with = entry.duration_string();
+        self.duration_edit =
+            Some((entry.id, self.duration_opened_with.clone()));
         text_input::focus(DURATION_INPUT)
             .chain(text_input::select_all(DURATION_INPUT))
     }
@@ -283,21 +287,7 @@ impl RunningEntry {
         &mut self,
         state: &State,
     ) -> Command<RunningEntryMessage> {
-        let Some((id, draft)) = &self.duration_edit else {
-            return Command::none();
-        };
-        // Invalid input: stay in the field
-        let Some(elapsed) = parse_duration(draft) else {
-            return Command::none();
-        };
-        let changed = state
-            .current_profile()
-            .running_entry
-            .as_ref()
-            .filter(|e| e.id == *id)
-            .map(|e| e.restarted(elapsed, Local::now()));
-        self.duration_edit = None;
-        let Some(entry) = changed else {
+        let Some(entry) = self.take_duration_change(state) else {
             return Command::none();
         };
         let token = state.api_token();
@@ -311,6 +301,26 @@ impl RunningEntry {
                 }),
             }
         })
+    }
+
+    /// The running entry to save for the typed duration, closing the field.
+    fn take_duration_change(&mut self, state: &State) -> Option<TimeEntry> {
+        let (id, draft) = self.duration_edit.as_ref()?;
+        // Same as Esc: saving it would roll the running timer back
+        if *draft == self.duration_opened_with {
+            self.duration_edit = None;
+            return None;
+        }
+        // Invalid input: stay in the field
+        let elapsed = parse_duration(draft)?;
+        let changed = state
+            .current_profile()
+            .running_entry
+            .as_ref()
+            .filter(|e| e.id == *id)
+            .map(|e| e.restarted(elapsed, Local::now()));
+        self.duration_edit = None;
+        changed
     }
 
     /// Close the duration field once its entry is no longer the running one.
@@ -522,6 +532,34 @@ mod test {
         );
         let _ = w.update(RunningEntryMessage::SubmitDuration, &state);
         assert_eq!(draft(&w), None);
+    }
+
+    #[test]
+    fn enter_on_unchanged_text_leaves_without_saving() {
+        // Saving it would roll the timer back by the time the field was open
+        let (mut untouched, state) = editing();
+        assert_eq!(untouched.take_duration_change(&state), None);
+        assert_eq!(draft(&untouched), None);
+
+        let (mut retyped, same) = editing();
+        for text in ["0:05:3", "0:05:30"] {
+            let _ = retyped.update(
+                RunningEntryMessage::DurationDraft(text.to_owned()),
+                &same,
+            );
+        }
+        assert_eq!(retyped.take_duration_change(&same), None);
+        assert_eq!(draft(&retyped), None);
+    }
+
+    #[test]
+    fn enter_on_changed_text_saves() {
+        let (mut w, state) = editing();
+        let _ = w.update(
+            RunningEntryMessage::DurationDraft("123".to_owned()),
+            &state,
+        );
+        assert_eq!(w.take_duration_change(&state).map(|e| e.id), Some(1));
     }
 
     #[test]
