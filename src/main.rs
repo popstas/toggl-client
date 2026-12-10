@@ -1,3 +1,5 @@
+// No console window next to the app; the price is no CLI output on Windows
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![deny(clippy::all, clippy::pedantic, clippy::nursery)]
 #![allow(clippy::unreadable_literal)]
 #![allow(clippy::missing_errors_doc)]
@@ -67,6 +69,11 @@ use crate::widgets::{
 };
 
 pub fn main() -> iced::Result {
+    // The default wgpu renderer takes ~218 MB of memory, tiny-skia ~31 MB.
+    // Set before any thread starts; a value set by the user wins.
+    if std::env::var_os("ICED_BACKEND").is_none() {
+        std::env::set_var("ICED_BACKEND", "tiny-skia");
+    }
     env_logger::init();
     if CliArgs::parse().run().is_some() {
         return Ok(());
@@ -232,8 +239,20 @@ impl App {
         self.state.current_profile().running_entry.is_some()
     }
 
-    fn update_icon(&self) -> Command<Message> {
+    /// Called after every change of the running entry.
+    fn update_icon(&mut self) -> Command<Message> {
+        if let Screen::Loaded(temp_state) = &mut self.screen {
+            let running = self.state.current_profile().running_entry.as_ref();
+            temp_state
+                .running_entry_widget
+                .drop_stale_edit(running.map(|e| e.id));
+        }
         self.tray.set_running(self.is_running());
+        let profile = self.state.current_profile();
+        self.tray.set_tooltip(&tray::tooltip(
+            profile.running_entry.as_ref(),
+            &profile.projects,
+        ));
         self.window_id.map_or_else(Command::none, |id| {
             window::change_icon(id, self.icon())
         })
@@ -332,6 +351,11 @@ impl App {
                 });
             }
             Message::LogoutDone | Message::NewProfile => {
+                // Do not leave the logged out user's entry in the tray
+                if matches!(message, Message::LogoutDone) {
+                    self.tray.set_running(false);
+                    self.tray.set_tooltip(&tray::tooltip(None, &[]));
+                }
                 self.screen = Screen::Unauthed(LoginScreen::new());
             }
             Message::Error(e) => {
@@ -918,6 +942,19 @@ impl App {
                 ) =>
                 {
                     Some(Message::SelectAllFocused)
+                }
+                _ => None,
+            }),
+            // A focused text input captures Esc, so `on_key_press` below
+            // never sees it
+            iced::event::listen_with(|event, status, _window| match event {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: Key::Named(NamedKey::Escape),
+                    ..
+                }) if status == iced::event::Status::Captured => {
+                    Some(Message::RunningEntryProxy(
+                        RunningEntryMessage::CancelDuration,
+                    ))
                 }
                 _ => None,
             }),

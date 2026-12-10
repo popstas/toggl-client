@@ -1,3 +1,4 @@
+use chrono::Local;
 use iced::alignment::{Horizontal, Vertical};
 use iced::keyboard::key::Named;
 use iced::keyboard::Modifiers;
@@ -9,11 +10,17 @@ use log::{info, warn};
 use super::CustomWidget;
 use crate::state::{EntryEditAction, EntryEditInfo, State};
 use crate::time_entry::TimeEntry;
-use crate::utils::Client;
+use crate::utils::{parse_duration, Client};
 use crate::widgets::icon_button;
+
+const DURATION_INPUT: &str = "running-duration";
 
 #[derive(Clone, Debug, Default)]
 pub struct RunningEntry {
+    /// Id of the entry whose duration is being typed, and the text so far.
+    duration_edit: Option<(u64, String)>,
+    /// What that text was when the field opened.
+    duration_opened_with: String,
     draft_description: String,
     /// Index into the current suggestions; `None` means free text.
     highlighted: Option<usize>,
@@ -33,7 +40,11 @@ pub enum RunningEntryMessage {
     Dismiss,
     Stop,
     SubmitOk(Box<TimeEntry>),
+    EditDuration,
+    DurationDraft(String),
+    SubmitDuration,
     // Public
+    CancelDuration,
     StartEditing(Box<TimeEntry>),
     Error(String),
     SyncUpdate(EntryEditInfo),
@@ -48,7 +59,17 @@ impl CustomWidget<RunningEntryMessage> for RunningEntry {
 
         let project = entry.project(&profile.projects);
         let name = entry.description_text();
-        let duration = entry.duration_string();
+        let duration = match &self.duration_edit {
+            Some((id, draft)) if *id == entry.id => duration_input(draft),
+            _ => button(text(entry.duration_string()))
+                .padding(0)
+                .style(|_, _| button::Style {
+                    text_color: Color::WHITE,
+                    ..button::Style::default()
+                })
+                .on_press(RunningEntryMessage::EditDuration)
+                .into(),
+        };
         container(
             row![
                 button(text(name).wrapping(text::Wrapping::None))
@@ -63,7 +84,7 @@ impl CustomWidget<RunningEntryMessage> for RunningEntry {
                     .clip(true),
                 column![
                     // 50 is too narrow for 10+ hours
-                    container(text(duration)).align_right(60),
+                    container(duration).align_right(60),
                     project.project_badge(Some(iced::color!(0x161616))),
                 ]
                 .align_x(Horizontal::Right)
@@ -90,6 +111,7 @@ impl CustomWidget<RunningEntryMessage> for RunningEntry {
         .into()
     }
 
+    #[expect(clippy::too_many_lines)]
     fn update(
         &mut self,
         message: RunningEntryMessage,
@@ -182,6 +204,18 @@ impl CustomWidget<RunningEntryMessage> for RunningEntry {
                     Command::none()
                 }
             }
+            EditDuration => self.edit_duration(state),
+            DurationDraft(text) => {
+                if let Some((_, draft)) = &mut self.duration_edit {
+                    *draft = text;
+                }
+                Command::none()
+            }
+            SubmitDuration => self.submit_duration(state),
+            CancelDuration => {
+                self.duration_edit = None;
+                Command::none()
+            }
             _ => Command::none(),
         }
     }
@@ -191,6 +225,9 @@ impl CustomWidget<RunningEntryMessage> for RunningEntry {
         key: Named,
         _modifiers: Modifiers,
     ) -> Option<Command<RunningEntryMessage>> {
+        if key == Named::Escape && self.duration_edit.take().is_some() {
+            return Some(Command::none());
+        }
         let n = self.visible_count;
         if n == 0 || self.dismissed {
             return None;
@@ -214,7 +251,89 @@ impl CustomWidget<RunningEntryMessage> for RunningEntry {
     }
 }
 
+fn duration_input(draft: &str) -> iced::Element<'static, RunningEntryMessage> {
+    let valid = parse_duration(draft).is_some();
+    text_input("h:mm", draft)
+        .id(DURATION_INPUT)
+        .on_input(RunningEntryMessage::DurationDraft)
+        .on_submit(RunningEntryMessage::SubmitDuration)
+        .align_x(Horizontal::Right)
+        .padding(0)
+        .width(Length::Fixed(60.0))
+        .style(move |theme: &iced::Theme, status| {
+            let mut style = text_input::default(theme, status);
+            if !valid {
+                style.border.color = theme.palette().danger;
+                style.value = theme.palette().danger;
+            }
+            style
+        })
+        .into()
+}
+
 impl RunningEntry {
+    fn edit_duration(&mut self, state: &State) -> Command<RunningEntryMessage> {
+        let Some(entry) = &state.current_profile().running_entry else {
+            return Command::none();
+        };
+        self.duration_opened_with = entry.duration_string();
+        self.duration_edit =
+            Some((entry.id, self.duration_opened_with.clone()));
+        text_input::focus(DURATION_INPUT)
+            .chain(text_input::select_all(DURATION_INPUT))
+    }
+
+    fn submit_duration(
+        &mut self,
+        state: &State,
+    ) -> Command<RunningEntryMessage> {
+        let Some(entry) = self.take_duration_change(state) else {
+            return Command::none();
+        };
+        let token = state.api_token();
+        Command::future(async move {
+            let client = Client::from_api_token(&token);
+            match entry.save(&client).await {
+                Err(e) => RunningEntryMessage::Error(e.to_string()),
+                Ok(entry) => RunningEntryMessage::SyncUpdate(EntryEditInfo {
+                    action: EntryEditAction::Update,
+                    entry,
+                }),
+            }
+        })
+    }
+
+    /// The running entry to save for the typed duration, closing the field.
+    fn take_duration_change(&mut self, state: &State) -> Option<TimeEntry> {
+        let (id, draft) = self.duration_edit.as_ref()?;
+        // Same as Esc: saving it would roll the running timer back
+        if *draft == self.duration_opened_with {
+            self.duration_edit = None;
+            return None;
+        }
+        // Invalid input: stay in the field
+        let elapsed = parse_duration(draft)?;
+        let changed = state
+            .current_profile()
+            .running_entry
+            .as_ref()
+            .filter(|e| e.id == *id)
+            .map(|e| e.restarted(elapsed, Local::now()));
+        self.duration_edit = None;
+        changed
+    }
+
+    /// Close the duration field once its entry is no longer the running one.
+    pub fn drop_stale_edit(&mut self, running_id: Option<u64>) {
+        if self
+            .duration_edit
+            .as_ref()
+            .is_some_and(|(id, _)| Some(*id) != running_id)
+        {
+            self.duration_edit = None;
+        }
+    }
+
     fn on_draft_changed(&mut self, text: String, entries: &[TimeEntry]) {
         self.visible_count =
             suggestions(entries, &text, SUGGESTION_LIMIT).len();
@@ -358,9 +477,115 @@ mod test {
     use iced::keyboard::key::Named;
     use iced::keyboard::Modifiers;
 
-    use super::{suggestions, CustomWidget as _, RunningEntry};
+    use super::{
+        suggestions, CustomWidget as _, RunningEntry, RunningEntryMessage,
+    };
     use crate::entities::ProjectId;
+    use crate::state::State;
     use crate::time_entry::TimeEntry;
+
+    fn running(id: u64) -> State {
+        let mut state = State::default();
+        state.current_profile_mut().running_entry = Some(TimeEntry {
+            id,
+            start: chrono::Local::now() - chrono::Duration::seconds(330),
+            duration: -1,
+            ..Default::default()
+        });
+        state
+    }
+
+    /// Widget with the duration field open on entry 1.
+    fn editing() -> (RunningEntry, State) {
+        let state = running(1);
+        let mut widget = RunningEntry::default();
+        let _ = widget.update(RunningEntryMessage::EditDuration, &state);
+        (widget, state)
+    }
+
+    fn draft(widget: &RunningEntry) -> Option<&str> {
+        widget.duration_edit.as_ref().map(|(_, s)| s.as_str())
+    }
+
+    #[test]
+    fn duration_edit_starts_with_the_current_value() {
+        assert_eq!(draft(&editing().0), Some("0:05:30"));
+    }
+
+    #[test]
+    fn invalid_duration_keeps_the_field_open() {
+        let (mut w, state) = editing();
+        let _ = w.update(
+            RunningEntryMessage::DurationDraft("abc".to_owned()),
+            &state,
+        );
+        let _ = w.update(RunningEntryMessage::SubmitDuration, &state);
+        assert_eq!(draft(&w), Some("abc"));
+    }
+
+    #[test]
+    fn valid_duration_closes_the_field() {
+        let (mut w, state) = editing();
+        let _ = w.update(
+            RunningEntryMessage::DurationDraft("123".to_owned()),
+            &state,
+        );
+        let _ = w.update(RunningEntryMessage::SubmitDuration, &state);
+        assert_eq!(draft(&w), None);
+    }
+
+    #[test]
+    fn enter_on_unchanged_text_leaves_without_saving() {
+        // Saving it would roll the timer back by the time the field was open
+        let (mut untouched, state) = editing();
+        assert_eq!(untouched.take_duration_change(&state), None);
+        assert_eq!(draft(&untouched), None);
+
+        let (mut retyped, same) = editing();
+        for text in ["0:05:3", "0:05:30"] {
+            let _ = retyped.update(
+                RunningEntryMessage::DurationDraft(text.to_owned()),
+                &same,
+            );
+        }
+        assert_eq!(retyped.take_duration_change(&same), None);
+        assert_eq!(draft(&retyped), None);
+    }
+
+    #[test]
+    fn enter_on_changed_text_saves() {
+        let (mut w, state) = editing();
+        let _ = w.update(
+            RunningEntryMessage::DurationDraft("123".to_owned()),
+            &state,
+        );
+        assert_eq!(w.take_duration_change(&state).map(|e| e.id), Some(1));
+    }
+
+    #[test]
+    fn escape_closes_the_duration_field() {
+        // Unfocused field: the key arrives through `handle_key`
+        let (mut w, _) = editing();
+        assert!(w.handle_key(Named::Escape, Modifiers::empty()).is_some());
+        assert_eq!(draft(&w), None);
+        // Focused field: iced captures the key, `main` sends a message
+        let (mut focused, state) = editing();
+        let _ = focused.update(RunningEntryMessage::CancelDuration, &state);
+        assert_eq!(draft(&focused), None);
+    }
+
+    #[test]
+    fn duration_field_closes_only_when_the_entry_goes_away() {
+        let (mut w, _) = editing();
+        w.drop_stale_edit(Some(1));
+        assert!(draft(&w).is_some());
+        w.drop_stale_edit(Some(2));
+        assert_eq!(draft(&w), None);
+
+        let (mut stopped, _) = editing();
+        stopped.drop_stale_edit(None);
+        assert_eq!(draft(&stopped), None);
+    }
 
     fn e(
         id: u64,

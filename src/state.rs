@@ -133,14 +133,17 @@ impl Profile {
 
     pub fn add_entries(&mut self, entries: impl Iterator<Item = TimeEntry>) {
         let mut earliest: Option<DateTime<Local>> = None;
-        self.time_entries.extend(
+        let (running, finished) = TimeEntry::split_running(
             entries
                 .inspect(|e| {
                     earliest = earliest
                         .map_or(Some(e.start), |v| Some(v.min(e.start)));
                 })
-                .filter(|e| Some(e.workspace_id) == self.default_workspace),
+                .filter(|e| Some(e.workspace_id) == self.default_workspace)
+                .collect(),
         );
+        self.running_entry = self.running_entry.take().or(running);
+        self.time_entries.extend(finished);
         self.has_more_entries = earliest.is_some();
         self.earliest_entry_time = earliest.or(self.earliest_entry_time);
     }
@@ -592,6 +595,24 @@ mod test_updates {
                 ..TimeEntry::default()
             },
         )
+    }
+
+    #[test]
+    fn older_page_does_not_put_the_running_entry_into_history() {
+        let now = Local::now();
+        // Its start was moved behind everything loaded so far
+        let running = entry(now, 100, None, 2);
+        let older = entry(now, 200, Some(10), 3);
+        for known in [None, Some(running.clone())] {
+            let mut state = Profile {
+                running_entry: known,
+                default_workspace: Some(crate::entities::WorkspaceId::default()),
+                ..Profile::default()
+            };
+            state.add_entries([running.clone(), older.clone()].into_iter());
+            assert_eq!(state.running_entry.as_ref(), Some(&running));
+            assert_eq!(state.time_entries, std::slice::from_ref(&older));
+        }
     }
 
     #[test]
