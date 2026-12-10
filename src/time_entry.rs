@@ -63,17 +63,16 @@ impl TimeEntry {
         Ok(entries)
     }
 
-    pub fn split_running(all_entries: Vec<Self>) -> (Option<Self>, Vec<Self>) {
-        match &*all_entries {
-            [] => (None, vec![]),
-            [head, rest @ ..] => {
-                if head.duration < 0 {
-                    (Some(head.clone()), rest.to_vec())
-                } else {
-                    (None, all_entries)
-                }
-            }
-        }
+    /// The running entry need not come first: the API sorts by start, which
+    /// can be edited to precede finished entries.
+    pub fn split_running(
+        mut all_entries: Vec<Self>,
+    ) -> (Option<Self>, Vec<Self>) {
+        let running = all_entries
+            .iter()
+            .position(|e| e.duration < 0)
+            .map(|i| all_entries.remove(i));
+        (running, all_entries)
     }
 
     pub async fn save(&self, client: &Client) -> NetResult<Self> {
@@ -364,6 +363,31 @@ mod test {
         TimeEntry::load(last.map(|e| e.start), &client)
             .await
             .expect("get older");
+    }
+
+    #[test]
+    fn running_entry_is_found_anywhere_in_the_list() {
+        // The API sorts by start, and an edit can move the running entry's
+        // start behind finished entries
+        let e = |id, duration| TimeEntry {
+            duration,
+            id,
+            ..Default::default()
+        };
+        let ids = |v: &[TimeEntry]| v.iter().map(|e| e.id).collect::<Vec<_>>();
+        for list in [
+            vec![e(1, -1), e(2, 60), e(3, 60)],
+            vec![e(2, 60), e(1, -1), e(3, 60)],
+            vec![e(2, 60), e(3, 60), e(1, -1)],
+        ] {
+            let (running, rest) = TimeEntry::split_running(list);
+            assert_eq!(running.map(|e| e.id), Some(1));
+            assert_eq!(ids(&rest), [2, 3]);
+        }
+        let (running, rest) =
+            TimeEntry::split_running(vec![e(2, 60), e(3, 60)]);
+        assert!(running.is_none());
+        assert_eq!(ids(&rest), [2, 3]);
     }
 
     #[test]
