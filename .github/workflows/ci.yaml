@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [master]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -56,7 +57,13 @@ jobs:
           toolchain: stable
 
       - name: Run tests
-        run: cargo test
+        run: |
+          if [ -n "$TEST_EMAIL" ] && [ -n "$TEST_PASSWORD" ]; then
+            cargo test
+          else
+            echo "::warning::TEST_EMAIL/TEST_PASSWORD not set, 3 Toggl API tests skipped"
+            cargo test -- --exact --skip screens::login::test::test_load --skip state::test::test_crud --skip time_entry::test::test_crud_cycle
+          fi
         env:
           TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
           TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}

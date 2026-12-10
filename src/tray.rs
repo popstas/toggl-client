@@ -8,14 +8,18 @@ use iced::window;
 use crate::entities::Project;
 use crate::time_entry::TimeEntry;
 
+#[cfg(any(windows, test))]
 pub const SIZE: u16 = 32;
+#[cfg(any(windows, test))]
 /// Dracula primary, matches the dark theme accent.
 pub const RUNNING_COLOR: [u8; 3] = [0xbd, 0x93, 0xf9];
+#[cfg(any(windows, test))]
 pub const IDLE_COLOR: [u8; 3] = [0x9a, 0x9a, 0x9a];
 const IDLE_TOOLTIP: &str = "Toggl Tracker";
 /// Windows truncates longer tray tooltips; counted in UTF-16 units.
 const TOOLTIP_LIMIT: usize = 127;
 
+#[cfg(any(windows, test))]
 pub const fn color(running: bool) -> [u8; 3] {
     if running {
         RUNNING_COLOR
@@ -48,6 +52,7 @@ pub fn tooltip(running: Option<&TimeEntry>, projects: &[Project]) -> String {
         .collect()
 }
 
+#[cfg(any(windows, test))]
 /// Filled anti-aliased circle, `SIZE`x`SIZE` RGBA.
 #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn icon_rgba(running: bool) -> Vec<u8> {
