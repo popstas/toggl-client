@@ -9,6 +9,7 @@
 * change: a tray click brings a window that is behind others to front instead of hiding it
 * bugfix: refresh icon (activity indicator) and clear error on profile change
 * bugfix: find the running entry even if it started before finished ones
+* change: updates come from the popstas/toggl-client releases
 
 ## 0.3.4
 

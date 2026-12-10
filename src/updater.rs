@@ -42,8 +42,8 @@ pub async fn update(confirm: bool) -> Result<UpdateStatus, UpdateError> {
 pub fn update_sync(confirm: bool) -> Result<UpdateStatus, UpdateError> {
     let isatty = atty::is(atty::Stream::Stdout);
     self_update::backends::github::Update::configure()
-        .repo_owner("sterliakov")
-        .repo_name("toggl")
+        .repo_owner("popstas")
+        .repo_name("toggl-client")
         .bin_name("toggl-tracker")
         .show_download_progress(isatty)
         .no_confirm(!confirm || !isatty)
@@ -57,8 +57,8 @@ pub async fn has_updates() -> Result<bool, UpdateError> {
     let current = cargo_crate_version!();
     tokio::task::spawn_blocking(move || {
         let releases = self_update::backends::github::ReleaseList::configure()
-            .repo_owner("sterliakov")
-            .repo_name("toggl")
+            .repo_owner("popstas")
+            .repo_name("toggl-client")
             .build()?
             .fetch()?;
         Ok(releases.iter().any(|r| {
