@@ -67,6 +67,11 @@ use crate::widgets::{
 };
 
 pub fn main() -> iced::Result {
+    // The default wgpu renderer takes ~218 MB of memory, tiny-skia ~31 MB.
+    // Set before any thread starts; a value set by the user wins.
+    if std::env::var_os("ICED_BACKEND").is_none() {
+        std::env::set_var("ICED_BACKEND", "tiny-skia");
+    }
     env_logger::init();
     if CliArgs::parse().run().is_some() {
         return Ok(());
