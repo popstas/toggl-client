@@ -1,5 +1,4 @@
-use iced::alignment::Vertical;
-use iced::widget::text;
+use iced::widget::{container, text, Container};
 use iced::Color;
 use serde::{Deserialize, Serialize};
 
@@ -125,20 +124,16 @@ impl MaybeProject {
 
     /// Project name in the project color. `background` is what the text is
     /// drawn on, `None` for the theme background.
-    pub fn project_badge<'a>(
+    pub fn project_badge<'a, T: 'a>(
         &self,
         background: Option<Color>,
-    ) -> text::Text<'a> {
+    ) -> Container<'a, T> {
         let (name, color) = match self {
             Self::Some(p) => (p.name.clone(), Some(p.parsed_color())),
             Self::None => ("No project".to_owned(), None),
         };
-        text(name)
-            .size(12)
-            .height(22)
-            .align_y(Vertical::Center)
-            .wrapping(text::Wrapping::None)
-            .style(move |theme: &iced::Theme| {
+        let label = text(name).size(12).wrapping(text::Wrapping::None).style(
+            move |theme: &iced::Theme| {
                 let background =
                     background.unwrap_or_else(|| theme.palette().background);
                 let color = color.map_or_else(
@@ -146,7 +141,11 @@ impl MaybeProject {
                     |c| readable_on(c, background),
                 );
                 text::Style { color: Some(color) }
-            })
+            },
+        );
+        // Align with a container, never the text itself: iced 0.13 tiny-skia
+        // ignores text alignment in damage bounds and erases parts on hover
+        container(label).center_y(22)
     }
 }
 

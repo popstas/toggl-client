@@ -63,12 +63,8 @@ impl CustomWidget<RunningEntryMessage> for RunningEntry {
                     .clip(true),
                 column![
                     // 50 is too narrow for 10+ hours
-                    text(duration)
-                        .width(Length::Fixed(60f32))
-                        .align_x(Horizontal::Right),
-                    container(
-                        project.project_badge(Some(iced::color!(0x161616)))
-                    ),
+                    container(text(duration)).align_right(60),
+                    project.project_badge(Some(iced::color!(0x161616))),
                 ]
                 .align_x(Horizontal::Right)
                 .padding([4, 0]),
