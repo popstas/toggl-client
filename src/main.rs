@@ -1,3 +1,5 @@
+// No console window next to the app; the price is no CLI output on Windows
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![deny(clippy::all, clippy::pedantic, clippy::nursery)]
 #![allow(clippy::unreadable_literal)]
 #![allow(clippy::missing_errors_doc)]
