@@ -1,0 +1,27 @@
+# Separate from ci.yaml: GitHub often gives this fork no macOS runner and
+# cancels the job, which would mark the whole Lint run as failed
+name: macOS build
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build on macos-latest
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+
+      - name: Run build
+        run: cargo build --release
