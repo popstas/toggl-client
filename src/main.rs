@@ -46,6 +46,7 @@ mod entities;
 mod run_lock;
 mod screens;
 mod state;
+mod sync;
 #[cfg(test)]
 mod test;
 mod time_entry;

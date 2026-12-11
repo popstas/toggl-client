@@ -39,6 +39,10 @@ pub struct TimeEntry {
     pub tags: Vec<String>,
     pub user_id: u64,
     pub workspace_id: WorkspaceId,
+    /// When the server last changed the entry. Read only: never sent back
+    /// and not persisted, so entries from a state file have none.
+    #[serde(default, skip_serializing)]
+    pub at: Option<DateTime<Local>>,
 }
 
 impl TimeEntry {
@@ -277,6 +281,16 @@ mod test {
     use super::TimeEntry;
     use crate::test::test_client;
     use crate::ExtendedMe;
+
+    #[test]
+    fn at_is_never_sent() {
+        let entry = TimeEntry {
+            at: Some(chrono::Local::now()),
+            ..TimeEntry::default()
+        };
+        let json = serde_json::to_value(&entry).expect("serializes");
+        assert!(json.get("at").is_none());
+    }
 
     #[tokio::test]
     async fn test_crud_cycle() {
