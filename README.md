@@ -35,6 +35,43 @@ Here's what it can do:
 
 This app is built with [iced](https://github.com/iced-rs/iced) framework.
 
+### Sync with other clients
+
+By default the app reads Toggl at start, on Reload and when the workspace
+changes. If you also use other Toggl clients, it can show their changes
+(started, stopped, edited or deleted entries) by itself, without a single
+extra request to Toggl, which has a low hourly limit shared by all your tools.
+
+For that you need a small service of your own that receives
+Toggl webhooks and
+serves the latest state of the recently changed entries. Set its address as
+`sync_url` in your profile in `toggl.json` (in the app's data directory),
+while the app is closed:
+
+```json
+"sync_url": "https://example.com/toggl/feed.php?token=..."
+```
+
+Without `sync_url` nothing is polled. With it, the app asks the address every
+5 seconds (without your Toggl credentials) and merges the answer. The address
+usually holds a secret, so it is never logged or shown. Protect it, for
+example with a token. The answer is JSON like this:
+
+```json
+{"entries": [
+  {"id": 1, "workspace_id": 10, "user_id": 5, "project_id": null,
+   "description": "a", "tags": ["x"], "start": "2026-01-01T10:00:00Z",
+   "stop": null, "duration": -1767261600,
+   "at": "2026-01-01T10:00:01.5Z", "deleted": false}
+]}
+```
+
+Entries have the fields of the Toggl API. `deleted: true` means the entry is
+gone, it may be missing otherwise. `at` is the time of the last change: an
+entry is not overwritten if the app already has a copy that is not older.
+At most one entry has `stop: null`. A few dozen of the most recently changed
+entries are enough. Projects, tags and settings are not synced: use Reload.
+
 ## Installation
 
 ### NPM

@@ -1,9 +1,20 @@
 //! Changes made in other clients, served as JSON by the user's own webhook
 //! receiver (see README, "Sync with other clients").
 
+use std::sync::LazyLock;
+use std::time::Duration;
+
 use serde::Deserialize;
 
 use crate::time_entry::TimeEntry;
+
+/// Not `utils::Client`: that one sends the Toggl token with every request.
+static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .expect("Invalid client")
+});
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct FeedEntry {
@@ -17,6 +28,13 @@ pub struct FeedEntry {
 #[derive(Deserialize)]
 struct Feed {
     entries: Vec<FeedEntry>,
+}
+
+/// The body, or an error text. The URL holds a token, so never in the text.
+pub async fn fetch(url: String) -> Result<String, String> {
+    async { HTTP.get(url).send().await?.error_for_status()?.text().await }
+        .await
+        .map_err(|e| e.without_url().to_string())
 }
 
 pub fn parse(body: &str) -> serde_json::Result<Vec<FeedEntry>> {
