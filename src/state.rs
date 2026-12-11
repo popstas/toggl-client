@@ -10,6 +10,7 @@ use crate::customization::Customization;
 use crate::entities::{
     ExtendedMe, Project, ProjectId, Tag, Workspace, WorkspaceId,
 };
+use crate::sync::FeedEntry;
 use crate::time_entry::TimeEntry;
 use crate::utils::{Client, NetResult};
 
@@ -47,6 +48,9 @@ pub struct Profile {
     pub default_workspace: Option<WorkspaceId>,
     pub default_project: Option<ProjectId>,
     customization: Customization,
+    /// Where to poll for changes made in other clients, token included.
+    #[serde(default)]
+    pub sync_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -171,14 +175,21 @@ impl Profile {
 
         match change.action {
             EntryEditAction::Create => {
-                if self.running_entry.is_some() && change.entry.stop.is_none() {
+                if self
+                    .running_entry
+                    .as_ref()
+                    .is_some_and(|e| e.id != change.entry.id)
+                    && change.entry.stop.is_none()
+                {
                     // Created a running entry without explicitly stopping
                     // the previous one
                     return Err(());
                 }
                 if change.entry.stop.is_none() {
+                    // May be there already: the sync feed is faster
                     self.running_entry = Some(change.entry.clone());
                 } else {
+                    self.time_entries.retain(|e| e.id != change.entry.id);
                     self.time_entries.insert(0, change.entry.clone());
                     self.sort_entries();
                 }
@@ -238,6 +249,59 @@ impl Profile {
                 Err(())
             }
         }
+    }
+
+    /// Merge entries changed in other clients, see the sync feed.
+    pub fn apply_feed(&mut self, feed: Vec<FeedEntry>) {
+        for FeedEntry { entry, deleted } in feed {
+            if Some(entry.workspace_id) != self.default_workspace {
+                continue;
+            }
+            let local = self
+                .running_entry
+                .iter()
+                .chain(&self.time_entries)
+                .find(|e| e.id == entry.id);
+            if deleted {
+                self.running_entry.take_if(|e| e.id == entry.id);
+                self.time_entries.retain(|e| e.id != entry.id);
+                continue;
+            }
+            // A stale feed must not revert an edit made here
+            if local.is_some_and(|e| {
+                e.at.zip(entry.at)
+                    .is_some_and(|(mine, theirs)| mine >= theirs)
+            }) {
+                continue;
+            }
+            // The timer started here later than the feed's one, whose
+            // successor has not arrived yet
+            if entry.stop.is_none()
+                && self.running_entry.as_ref().is_some_and(|r| {
+                    r.id != entry.id
+                        && r.at
+                            .zip(entry.at)
+                            .is_some_and(|(mine, theirs)| mine > theirs)
+                })
+            {
+                continue;
+            }
+            // "Load more" brings it
+            if local.is_none()
+                && entry.stop.is_some()
+                && self.earliest_entry_time.is_some_and(|t| entry.start < t)
+            {
+                continue;
+            }
+            self.running_entry.take_if(|e| e.id == entry.id);
+            self.time_entries.retain(|e| e.id != entry.id);
+            if entry.stop.is_none() {
+                self.running_entry = Some(entry);
+            } else {
+                self.time_entries.push(entry);
+            }
+        }
+        self.sort_entries();
     }
 
     pub async fn save_customization(&self) -> NetResult<()> {
@@ -571,6 +635,8 @@ mod test_updates {
     use chrono::{DateTime, Local, TimeDelta};
 
     use super::{EntryEditAction, EntryEditInfo, Profile};
+    use crate::entities::WorkspaceId;
+    use crate::sync::FeedEntry;
     use crate::time_entry::TimeEntry;
 
     fn entry(
@@ -738,5 +804,226 @@ mod test_updates {
                 entry: entry(now, 11, None, 3),
             })
             .is_err());
+    }
+
+    /// `at` of a feed or local entry, `minute` minutes after a fixed moment.
+    fn at(minute: i64) -> DateTime<Local> {
+        DateTime::from_timestamp(1_767_261_600, 0)
+            .expect("valid timestamp")
+            .with_timezone(&Local)
+            + TimeDelta::minutes(minute)
+    }
+
+    fn with_at(mut entry: TimeEntry, minute: i64) -> TimeEntry {
+        entry.at = Some(at(minute));
+        entry
+    }
+
+    fn feed(entry: TimeEntry, at_minute: i64, deleted: bool) -> FeedEntry {
+        FeedEntry {
+            entry: with_at(entry, at_minute),
+            deleted,
+        }
+    }
+
+    fn profile(
+        running_entry: Option<TimeEntry>,
+        time_entries: Vec<TimeEntry>,
+    ) -> Profile {
+        Profile {
+            running_entry,
+            time_entries,
+            default_workspace: Some(WorkspaceId::default()),
+            ..Profile::default()
+        }
+    }
+
+    fn ids(entries: &[TimeEntry]) -> Vec<u64> {
+        entries.iter().map(|e| e.id).collect()
+    }
+
+    #[test]
+    fn feed_starts_an_entry() {
+        let now = Local::now();
+        let old = entry(now, 30, Some(10), 1);
+        let mut state = profile(None, vec![old.clone()]);
+        state.apply_feed(vec![feed(entry(now, 1, None, 2), 0, false)]);
+        assert_eq!(state.running_entry.map(|e| e.id), Some(2));
+        assert_eq!(state.time_entries, [old]);
+    }
+
+    #[test]
+    fn feed_switches_the_timer() {
+        let now = Local::now();
+        let stopped = feed(entry(now, 10, Some(5), 1), 2, false);
+        let started = feed(entry(now, 5, None, 2), 2, false);
+        for items in [
+            vec![stopped.clone(), started.clone()],
+            vec![started, stopped],
+        ] {
+            let mut state = profile(Some(entry(now, 10, None, 1)), vec![]);
+            state.apply_feed(items);
+            assert_eq!(state.running_entry.map(|e| e.id), Some(2));
+            assert_eq!(ids(&state.time_entries), [1]);
+        }
+    }
+
+    #[test]
+    fn feed_replaces_running_even_if_its_stop_was_lost() {
+        let now = Local::now();
+        let mut state = profile(Some(entry(now, 10, None, 1)), vec![]);
+        state.apply_feed(vec![feed(entry(now, 5, None, 2), 2, false)]);
+        assert_eq!(state.running_entry.map(|e| e.id), Some(2));
+        assert_eq!(state.time_entries, []);
+    }
+
+    #[test]
+    fn feed_stops_and_edits() {
+        let now = Local::now();
+        let mut stopped = entry(now, 10, Some(5), 1);
+        stopped.description = Some("new".to_owned());
+        let mut state = profile(
+            Some(entry(now, 10, None, 1)),
+            vec![entry(now, 3, Some(1), 4), entry(now, 20, Some(5), 3)],
+        );
+        state.apply_feed(vec![feed(stopped, 2, false)]);
+        assert_eq!(state.running_entry, None);
+        assert_eq!(ids(&state.time_entries), [4, 1, 3]);
+        assert_eq!(state.time_entries[1].description.as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn stale_feed_does_not_hide_a_newer_running_entry() {
+        let now = Local::now();
+        let mine = with_at(entry(now, 1, None, 2), 10);
+        let stopped = entry(now, 20, Some(5), 1);
+        // The old entry is only in the feed, or in the history without `at`
+        for history in [vec![], vec![stopped]] {
+            let mut state = profile(Some(mine.clone()), history.clone());
+            state.apply_feed(vec![feed(entry(now, 20, None, 1), 5, false)]);
+            assert_eq!(state.running_entry, Some(mine.clone()));
+            assert_eq!(state.time_entries, history);
+        }
+    }
+
+    #[test]
+    fn feed_wins_when_running_entries_have_no_ordering() {
+        let now = Local::now();
+        let remote = feed(entry(now, 20, None, 1), 10, false);
+        // Equal `at`, or `at` unknown here: the feed wins
+        for mine in
+            [with_at(entry(now, 1, None, 2), 10), entry(now, 1, None, 2)]
+        {
+            let mut state = profile(Some(mine), vec![]);
+            state.apply_feed(vec![remote.clone()]);
+            assert_eq!(state.running_entry.map(|e| e.id), Some(1));
+        }
+    }
+
+    #[test]
+    fn feed_deletes() {
+        let now = Local::now();
+        let running = with_at(entry(now, 10, None, 1), 10);
+        let old = with_at(entry(now, 30, Some(5), 3), 10);
+        let kept = with_at(entry(now, 40, Some(5), 4), 10);
+        let mut state = profile(Some(running.clone()), vec![old.clone(), kept]);
+        state.apply_feed(vec![feed(running, 10, true), feed(old, 10, true)]);
+        assert_eq!(state.running_entry, None);
+        assert_eq!(ids(&state.time_entries), [4]);
+    }
+
+    #[test]
+    fn feed_does_not_revert_a_newer_local_edit() {
+        let now = Local::now();
+        let running = with_at(entry(now, 10, None, 1), 10);
+        let old = with_at(entry(now, 30, Some(5), 3), 10);
+        for feed_at in [5, 10] {
+            let mut stale_running = entry(now, 10, Some(2), 1);
+            stale_running.description = Some("stale".to_owned());
+            let mut stale_old = entry(now, 30, Some(5), 3);
+            stale_old.description = Some("stale".to_owned());
+            let mut state = profile(Some(running.clone()), vec![old.clone()]);
+            state.apply_feed(vec![
+                feed(stale_running, feed_at, false),
+                feed(stale_old, feed_at, false),
+            ]);
+            assert_eq!(state.running_entry, Some(running.clone()));
+            assert_eq!(state.time_entries, std::slice::from_ref(&old));
+        }
+    }
+
+    #[test]
+    fn feed_ignores_other_workspaces() {
+        let now = Local::now();
+        let old = entry(now, 30, Some(10), 1);
+        let mut state = profile(None, vec![old.clone()]);
+        for (id, duration) in [(2, None), (3, Some(5))] {
+            let mut foreign = entry(now, 5, duration, id);
+            foreign.workspace_id = WorkspaceId::new(1);
+            state.apply_feed(vec![feed(foreign, 2, false)]);
+        }
+        assert_eq!(state.running_entry, None);
+        assert_eq!(state.time_entries, [old]);
+    }
+
+    #[test]
+    fn feed_does_not_insert_entries_older_than_loaded_history() {
+        let now = Local::now();
+        let known = entry(now, 80, Some(5), 5);
+        let mut state = Profile {
+            earliest_entry_time: Some(now - TimeDelta::minutes(60)),
+            ..profile(None, vec![known])
+        };
+        let unknown = entry(now, 100, Some(5), 6);
+        let mut updated = entry(now, 100, Some(5), 5);
+        updated.description = Some("moved".to_owned());
+        state.apply_feed(vec![
+            feed(unknown, 2, false),
+            feed(updated.clone(), 2, false),
+        ]);
+        assert_eq!(ids(&state.time_entries), [5]);
+        assert_eq!(state.time_entries[0].description, updated.description);
+        assert_eq!(state.time_entries[0].start, updated.start);
+    }
+
+    #[test]
+    fn creating_an_entry_the_feed_already_brought_is_fine() {
+        let now = Local::now();
+        let running = entry(now, 1, None, 2);
+        let mut state = profile(Some(running.clone()), vec![]);
+        assert!(state
+            .apply_change(&EntryEditInfo {
+                action: EntryEditAction::Create,
+                entry: running.clone(),
+            })
+            .is_ok());
+        assert_eq!(state.running_entry, Some(running));
+    }
+
+    #[test]
+    fn creating_a_finished_entry_the_feed_already_brought_is_not_doubled() {
+        let now = Local::now();
+        let done = entry(now, 10, Some(5), 2);
+        let mut state = profile(None, vec![done.clone()]);
+        assert!(state
+            .apply_change(&EntryEditInfo {
+                action: EntryEditAction::Create,
+                entry: done,
+            })
+            .is_ok());
+        assert_eq!(ids(&state.time_entries), [2]);
+    }
+
+    #[test]
+    fn old_state_file_has_no_sync_url() {
+        let mut json =
+            serde_json::to_value(Profile::default()).expect("serializes");
+        json.as_object_mut()
+            .expect("an object")
+            .remove("sync_url")
+            .expect("sync_url is written");
+        let profile: Profile =
+            serde_json::from_value(json).expect("old file reads");
+        assert_eq!(profile.sync_url, None);
     }
 }

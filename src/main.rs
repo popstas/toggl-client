@@ -46,6 +46,7 @@ mod entities;
 mod run_lock;
 mod screens;
 mod state;
+mod sync;
 #[cfg(test)]
 mod test;
 mod time_entry;
@@ -146,6 +147,9 @@ struct App {
     tray: tray::Tray,
     focused: bool,
     unfocused_at: Option<Instant>,
+    /// The last answer of `sync_url`, to skip the work when nothing changed
+    last_feed: Option<String>,
+    sync_failed: bool,
 }
 
 // There's one instance of this enum at a time, no need to box
@@ -194,6 +198,11 @@ enum Message {
     SetUpdateStep(UpdateStep),
     OpenLegalScreen,
     OptimisticUpdate(EntryEditInfo),
+    SyncTick,
+    SyncFetched {
+        profile: String,
+        result: Result<String, String>,
+    },
 }
 
 static RUNNING_ICON: LazyLock<window::Icon> = LazyLock::new(|| {
@@ -344,6 +353,8 @@ impl App {
             }
             Message::DataFetched(context) => {
                 info!("Loaded initial data.");
+                // The load could have started before a remote change
+                self.last_feed = None;
                 if !matches!(&self.screen, Screen::Loaded(_)) {
                     self.screen = Screen::Loaded(TemporaryState::default());
                 }
@@ -402,8 +413,67 @@ impl App {
                     Command::batch(vec![self.update_icon(), self.save_state()])
                 }
             }
+            Message::SyncTick => {
+                let profile = self.state.active_profile.clone();
+                return match self.state.current_profile().sync_url.clone() {
+                    Some(url) if !url.is_empty() => {
+                        Command::future(async move {
+                            Message::SyncFetched {
+                                profile,
+                                result: sync::fetch(url).await,
+                            }
+                        })
+                    }
+                    _ => Command::none(),
+                };
+            }
+            Message::SyncFetched { profile, result } => {
+                // After a logout the state is still in memory, but the profile
+                // must not come back to the disk
+                if profile != self.state.active_profile
+                    || matches!(
+                        self.screen,
+                        Screen::Unauthed(_) | Screen::Loading
+                    )
+                {
+                    return Command::none();
+                }
+                let parsed = result.and_then(|body| {
+                    if self.last_feed.as_ref() == Some(&body) {
+                        return Ok(None);
+                    }
+                    sync::parse(&body)
+                        .map(|feed| Some((body, feed)))
+                        .map_err(|e| e.to_string())
+                });
+                // Log only the transitions: the laptop may be offline for hours
+                match parsed {
+                    Err(e) => {
+                        if !self.sync_failed {
+                            log::warn!("Sync failed: {e}");
+                            self.sync_failed = true;
+                        }
+                    }
+                    Ok(parsed) => {
+                        if self.sync_failed {
+                            info!("Sync restored");
+                            self.sync_failed = false;
+                        }
+                        if let Some((body, feed)) = parsed {
+                            self.last_feed = Some(body);
+                            self.state.current_profile_mut().apply_feed(feed);
+                            return Command::batch(vec![
+                                self.update_icon(),
+                                self.save_state(),
+                            ]);
+                        }
+                    }
+                }
+                return Command::none();
+            }
             Message::Loaded(Ok(state)) => {
                 info!("Loaded state file.");
+                self.last_feed = None;
                 if !matches!(self.screen, Screen::Loaded(_)) {
                     self.screen = Screen::Loaded(TemporaryState::default());
                 }
@@ -556,6 +626,7 @@ impl App {
                 }
                 Message::SelectProfile(name) => {
                     self.state.select_profile(name);
+                    self.last_feed = None;
                     self.error.clear();
                     return self.save_state().chain(self.update_icon());
                 }
@@ -941,11 +1012,25 @@ impl App {
         }
     }
 
-    pub fn subscription(_self: &Self) -> iced::Subscription<Message> {
+    fn is_syncing(&self) -> bool {
+        matches!(self.screen, Screen::Loaded(_))
+            && self
+                .state
+                .current_profile()
+                .sync_url
+                .as_deref()
+                .is_some_and(|url| !url.is_empty())
+    }
+
+    pub fn subscription(&self) -> iced::Subscription<Message> {
         use iced::keyboard::{on_key_press, Key};
         iced::Subscription::batch(vec![
             iced::time::every(std::time::Duration::from_secs(1))
                 .map(|_| Message::Tick),
+            iced::Subscription::batch(self.is_syncing().then(|| {
+                iced::time::every(std::time::Duration::from_secs(5))
+                    .map(|_| Message::SyncTick)
+            })),
             iced::event::listen_with(|event, _status, _window| match event {
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
                     key,
@@ -1046,5 +1131,122 @@ fn loading_message(error: &str, on_logout: Message) -> Element<'_, Message> {
             .spacing(16.0),
         )
         .into()
+    }
+}
+
+#[cfg(test)]
+mod sync_poll_test {
+    // Not `test`: that name is taken by `src/test.rs`
+    use super::{App, LoginScreen, Message, Screen, TemporaryState, TimeEntry};
+    use crate::entities::{ExtendedMe, Preferences, WorkspaceId};
+
+    const PROFILE: &str = "default";
+
+    fn app() -> App {
+        let mut app = App::default();
+        app.state.current_profile_mut().default_workspace =
+            Some(WorkspaceId::default());
+        app.screen = Screen::Loaded(TemporaryState::default());
+        app
+    }
+
+    fn body(stop: &str) -> String {
+        format!(
+            r#"{{"entries": [{{"id": 1, "workspace_id": 0, "user_id": 5,
+            "project_id": null, "description": "a", "tags": [],
+            "start": "2026-01-01T10:00:00Z", "stop": {stop}, "duration": -1,
+            "at": "2026-01-01T10:00:01Z"}}]}}"#
+        )
+    }
+
+    fn fetched(app: &mut App, profile: &str, result: Result<String, String>) {
+        let _task = app.update(Message::SyncFetched {
+            profile: profile.to_owned(),
+            result,
+        });
+    }
+
+    #[test]
+    fn feed_is_applied_without_leaving_the_screen() {
+        let mut app = app();
+        app.screen = Screen::Legal(crate::LegalInfo::new());
+        fetched(&mut app, PROFILE, Ok(body("null")));
+        let running = &app.state.current_profile().running_entry;
+        assert_eq!(running.as_ref().map(|e| e.id), Some(1));
+        assert!(matches!(app.screen, Screen::Legal(_)));
+    }
+
+    #[test]
+    fn feed_after_logout_does_not_bring_the_profile_back() {
+        let mut app = app();
+        app.screen = Screen::Unauthed(LoginScreen::new());
+        fetched(&mut app, PROFILE, Ok(body("null")));
+        assert_eq!(app.state.current_profile().running_entry, None);
+        assert_eq!(app.last_feed, None);
+    }
+
+    #[test]
+    fn feed_of_another_profile_is_ignored() {
+        let mut app = app();
+        fetched(&mut app, "other", Ok(body("null")));
+        assert_eq!(app.state.current_profile().running_entry, None);
+        assert_eq!(app.last_feed, None);
+    }
+
+    #[test]
+    fn failed_poll_keeps_state_and_error_line() {
+        let mut app = app();
+        let profile = app.state.current_profile_mut();
+        profile.running_entry = Some(TimeEntry {
+            id: 7,
+            ..TimeEntry::default()
+        });
+        profile.time_entries = vec![TimeEntry {
+            id: 8,
+            ..TimeEntry::default()
+        }];
+        let (running, history) =
+            (profile.running_entry.clone(), profile.time_entries.clone());
+        fetched(&mut app, PROFILE, Err("x".to_owned()));
+        assert_eq!(app.error, "");
+        assert!(app.sync_failed);
+        // The server answered with something else than a feed
+        fetched(&mut app, PROFILE, Ok("<html>".to_owned()));
+        assert_eq!(app.error, "");
+        assert!(app.sync_failed);
+        assert_eq!(app.last_feed, None);
+        let after = app.state.current_profile();
+        assert_eq!(after.running_entry, running);
+        assert_eq!(after.time_entries, history);
+        fetched(&mut app, PROFILE, Ok(body("null")));
+        assert!(!app.sync_failed);
+        assert_eq!(app.error, "");
+    }
+
+    #[test]
+    fn same_response_is_not_applied_twice() {
+        let mut app = app();
+        fetched(&mut app, PROFILE, Ok(body("null")));
+        // Stopped here, and the next poll still brings the old answer
+        app.state.current_profile_mut().running_entry = None;
+        fetched(&mut app, PROFILE, Ok(body("null")));
+        assert_eq!(app.state.current_profile().running_entry, None);
+    }
+
+    #[test]
+    fn full_load_forgets_the_feed() {
+        let mut app = app();
+        fetched(&mut app, PROFILE, Ok(body("null")));
+        assert!(app.last_feed.is_some());
+        let _task = app.update(Message::DataFetched(ExtendedMe {
+            projects: vec![],
+            workspaces: vec![],
+            tags: vec![],
+            time_entries: vec![],
+            beginning_of_week: 0,
+            default_workspace_id: None,
+            preferences: Preferences::default(),
+        }));
+        assert_eq!(app.last_feed, None);
     }
 }
