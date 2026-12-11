@@ -37,7 +37,7 @@ use state::{EntryEditAction, EntryEditInfo};
 use utils::{duration_to_hm, is_select_all_on_foreign_layout};
 use widgets::{
     day_summary_style, default_button_text, entry_separator_style, menu_button,
-    menu_icon,
+    menu_icon, repaint_marker,
 };
 
 mod cli;
@@ -967,7 +967,7 @@ impl App {
             .collect();
         column(
             std::iter::once(
-                row!(
+                container(row!(
                     container(text(
                         self.state.customization().format_date(start)
                     ))
@@ -990,7 +990,8 @@ impl App {
                         ..Padding::default()
                     })
                     .style(day_summary_style)
-                )
+                ))
+                .style(move |_| repaint_marker(start).into())
                 .into(),
             )
             .chain(tasks_rendered),

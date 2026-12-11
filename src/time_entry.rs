@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::entities::{MaybeProject, Project, ProjectId, WorkspaceId};
 use crate::utils::{duration_to_hms, maybe_vec_deserialize, Client, NetResult};
-use crate::widgets::{icon_button, play_button};
+use crate::widgets::{icon_button, play_button, repaint_marker};
 
 fn datetime_serialize_utc<S: Serializer>(
     x: &DateTime<Local>,
@@ -265,7 +265,9 @@ impl TimeEntry {
         )
         .on_press_with(|| TimeEntryMessage::Edit(self.clone()))
         .clip(true)
-        .style(button::text)
+        .style(|theme, status| {
+            button::text(theme, status).with_background(repaint_marker(self.id))
+        })
         .into()
     }
 }
