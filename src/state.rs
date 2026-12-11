@@ -862,7 +862,7 @@ mod test_updates {
         let mut state = profile(Some(entry(now, 10, None, 1)), vec![]);
         state.apply_feed(vec![feed(entry(now, 5, None, 2), 2, false)]);
         assert_eq!(state.running_entry.map(|e| e.id), Some(2));
-        assert!(state.time_entries.is_empty());
+        assert_eq!(state.time_entries, []);
     }
 
     #[test]

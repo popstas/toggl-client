@@ -71,7 +71,7 @@ mod test {
             .replace(r#""deleted": false"#, r#""deleted": true"#);
         let item = parse(&body).expect("valid feed").remove(0);
         assert!(item.deleted);
-        assert!(item.entry.tags.is_empty());
+        assert_eq!(item.entry.tags, [] as [String; 0]);
     }
 
     #[test]

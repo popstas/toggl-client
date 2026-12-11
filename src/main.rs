@@ -1208,11 +1208,11 @@ mod sync_poll_test {
         let (running, history) =
             (profile.running_entry.clone(), profile.time_entries.clone());
         fetched(&mut app, PROFILE, Err("x".to_owned()));
-        assert!(app.error.is_empty());
+        assert_eq!(app.error, "");
         assert!(app.sync_failed);
         // The server answered with something else than a feed
         fetched(&mut app, PROFILE, Ok("<html>".to_owned()));
-        assert!(app.error.is_empty());
+        assert_eq!(app.error, "");
         assert!(app.sync_failed);
         assert_eq!(app.last_feed, None);
         let after = app.state.current_profile();
@@ -1220,7 +1220,7 @@ mod sync_poll_test {
         assert_eq!(after.time_entries, history);
         fetched(&mut app, PROFILE, Ok(body("null")));
         assert!(!app.sync_failed);
-        assert!(app.error.is_empty());
+        assert_eq!(app.error, "");
     }
 
     #[test]
