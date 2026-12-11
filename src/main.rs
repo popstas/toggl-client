@@ -428,7 +428,14 @@ impl App {
                 };
             }
             Message::SyncFetched { profile, result } => {
-                if profile != self.state.active_profile {
+                // After a logout the state is still in memory, but the profile
+                // must not come back to the disk
+                if profile != self.state.active_profile
+                    || matches!(
+                        self.screen,
+                        Screen::Unauthed(_) | Screen::Loading
+                    )
+                {
                     return Command::none();
                 }
                 let parsed = result.and_then(|body| {
@@ -1130,7 +1137,7 @@ fn loading_message(error: &str, on_logout: Message) -> Element<'_, Message> {
 #[cfg(test)]
 mod sync_poll_test {
     // Not `test`: that name is taken by `src/test.rs`
-    use super::{App, Message, Screen};
+    use super::{App, LoginScreen, Message, Screen, TemporaryState};
     use crate::entities::{ExtendedMe, Preferences, WorkspaceId};
 
     const PROFILE: &str = "default";
@@ -1139,6 +1146,7 @@ mod sync_poll_test {
         let mut app = App::default();
         app.state.current_profile_mut().default_workspace =
             Some(WorkspaceId::default());
+        app.screen = Screen::Loaded(TemporaryState::default());
         app
     }
 
@@ -1166,6 +1174,15 @@ mod sync_poll_test {
         let running = &app.state.current_profile().running_entry;
         assert_eq!(running.as_ref().map(|e| e.id), Some(1));
         assert!(matches!(app.screen, Screen::Legal(_)));
+    }
+
+    #[test]
+    fn feed_after_logout_does_not_bring_the_profile_back() {
+        let mut app = app();
+        app.screen = Screen::Unauthed(LoginScreen::new());
+        fetched(&mut app, PROFILE, Ok(body("null")));
+        assert_eq!(app.state.current_profile().running_entry, None);
+        assert_eq!(app.last_feed, None);
     }
 
     #[test]
