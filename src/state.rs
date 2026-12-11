@@ -274,6 +274,18 @@ impl Profile {
             }) {
                 continue;
             }
+            // The timer started here later than the feed's one, whose
+            // successor has not arrived yet
+            if entry.stop.is_none()
+                && self.running_entry.as_ref().is_some_and(|r| {
+                    r.id != entry.id
+                        && r.at
+                            .zip(entry.at)
+                            .is_some_and(|(mine, theirs)| mine > theirs)
+                })
+            {
+                continue;
+            }
             // "Load more" brings it
             if local.is_none()
                 && entry.stop.is_some()
@@ -878,6 +890,34 @@ mod test_updates {
         assert_eq!(state.running_entry, None);
         assert_eq!(ids(&state.time_entries), [4, 1, 3]);
         assert_eq!(state.time_entries[1].description.as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn stale_feed_does_not_hide_a_newer_running_entry() {
+        let now = Local::now();
+        let mine = with_at(entry(now, 1, None, 2), 10);
+        let stopped = entry(now, 20, Some(5), 1);
+        // The old entry is only in the feed, or in the history without `at`
+        for history in [vec![], vec![stopped]] {
+            let mut state = profile(Some(mine.clone()), history.clone());
+            state.apply_feed(vec![feed(entry(now, 20, None, 1), 5, false)]);
+            assert_eq!(state.running_entry, Some(mine.clone()));
+            assert_eq!(state.time_entries, history);
+        }
+    }
+
+    #[test]
+    fn feed_wins_when_running_entries_have_no_ordering() {
+        let now = Local::now();
+        let remote = feed(entry(now, 20, None, 1), 10, false);
+        // Equal `at`, or `at` unknown here: the feed wins
+        for mine in
+            [with_at(entry(now, 1, None, 2), 10), entry(now, 1, None, 2)]
+        {
+            let mut state = profile(Some(mine), vec![]);
+            state.apply_feed(vec![remote.clone()]);
+            assert_eq!(state.running_entry.map(|e| e.id), Some(1));
+        }
     }
 
     #[test]
