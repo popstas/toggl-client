@@ -72,6 +72,11 @@ entry is not overwritten if the app already has a copy that is not older.
 At most one entry has `stop: null`. A few dozen of the most recently changed
 entries are enough. Projects, tags and settings are not synced: use Reload.
 
+The answer must stay byte-for-byte the same while nothing changes, so do not
+add fields like the time of the response: a changed body is applied and the
+state is saved again every 5 seconds. It must also hold only your own
+entries: the server filters them by user id, the app does not.
+
 ## Installation
 
 ### NPM

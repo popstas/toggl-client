@@ -1137,7 +1137,7 @@ fn loading_message(error: &str, on_logout: Message) -> Element<'_, Message> {
 #[cfg(test)]
 mod sync_poll_test {
     // Not `test`: that name is taken by `src/test.rs`
-    use super::{App, LoginScreen, Message, Screen, TemporaryState};
+    use super::{App, LoginScreen, Message, Screen, TemporaryState, TimeEntry};
     use crate::entities::{ExtendedMe, Preferences, WorkspaceId};
 
     const PROFILE: &str = "default";
@@ -1196,6 +1196,17 @@ mod sync_poll_test {
     #[test]
     fn failed_poll_keeps_state_and_error_line() {
         let mut app = app();
+        let profile = app.state.current_profile_mut();
+        profile.running_entry = Some(TimeEntry {
+            id: 7,
+            ..TimeEntry::default()
+        });
+        profile.time_entries = vec![TimeEntry {
+            id: 8,
+            ..TimeEntry::default()
+        }];
+        let (running, history) =
+            (profile.running_entry.clone(), profile.time_entries.clone());
         fetched(&mut app, PROFILE, Err("x".to_owned()));
         assert!(app.error.is_empty());
         assert!(app.sync_failed);
@@ -1204,6 +1215,9 @@ mod sync_poll_test {
         assert!(app.error.is_empty());
         assert!(app.sync_failed);
         assert_eq!(app.last_feed, None);
+        let after = app.state.current_profile();
+        assert_eq!(after.running_entry, running);
+        assert_eq!(after.time_entries, history);
         fetched(&mut app, PROFILE, Ok(body("null")));
         assert!(!app.sync_failed);
         assert!(app.error.is_empty());
