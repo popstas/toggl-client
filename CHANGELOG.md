@@ -8,6 +8,7 @@
 * change: render with tiny-skia by default to use much less memory; set `ICED_BACKEND=wgpu` to get GPU rendering back
 * feature: tray icon on Windows: purple while an entry is running, a click hides or shows the window
 * change: a tray click brings a window that is behind others to front instead of hiding it
+* bugfix: durations no longer stay on the old rows when an entry above is added or deleted
 * bugfix: refresh icon (activity indicator) and clear error on profile change
 * bugfix: find the running entry even if it started before finished ones
 * change: updates come from the popstas/toggl-client releases

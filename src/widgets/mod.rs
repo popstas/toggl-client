@@ -1,3 +1,5 @@
+use std::hash::{DefaultHasher, Hash, Hasher as _};
+
 use iced::alignment::Horizontal;
 use iced::widget::{button, container, rule, text, Container};
 use iced::Color;
@@ -65,6 +67,14 @@ pub fn day_summary_style(theme: &iced::Theme) -> container::Style {
     }
 }
 
+/// Invisible: tiny-skia redraws a moved row only if its background differs.
+pub fn repaint_marker(row: impl Hash) -> Color {
+    let mut hasher = DefaultHasher::new();
+    row.hash(&mut hasher);
+    let [r, g, b, ..] = hasher.finish().to_le_bytes();
+    Color::from_rgba8(r, g, b, 0.0)
+}
+
 /// A bare icon in the primary color, with a tinted background on hover.
 pub fn play_button(
     theme: &iced::Theme,
@@ -111,7 +121,14 @@ pub fn link<'a, T: Clone + 'a>(
 mod test {
     use iced::{Color, Theme};
 
-    use super::{day_summary_style, entry_separator_style};
+    use super::{day_summary_style, entry_separator_style, repaint_marker};
+
+    #[test]
+    fn repaint_marker_is_invisible_and_differs_between_rows() {
+        assert_eq!(repaint_marker(1u64), repaint_marker(1u64));
+        assert_ne!(repaint_marker(1u64), repaint_marker(2u64));
+        assert!(repaint_marker(1u64).a.abs() < f32::EPSILON);
+    }
 
     #[test]
     fn day_summary_is_darker_than_window_only_in_dark_theme() {
