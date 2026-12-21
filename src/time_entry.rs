@@ -1,6 +1,8 @@
 use chrono::{DateTime, Duration, Local};
 use iced::alignment::Vertical;
-use iced::widget::{button, column, container, row, text};
+use iced::widget::{
+    button, column, container, horizontal_space, hover, row, text,
+};
 use iced::{Element, Length};
 use log::debug;
 use serde::{Deserialize, Serialize, Serializer};
@@ -238,9 +240,16 @@ impl TimeEntry {
     }
 
     pub fn view(&self, projects: &[Project]) -> Element<'_, TimeEntryMessage> {
+        const PLAY_WIDTH: u16 = 28;
+        // 50 is too narrow for 10+ hours.
+        const DURATION_WIDTH: u16 = 60;
+        const GAP: u16 = 10;
+        // `button`'s own side padding, which iced does not export
+        const BUTTON_PADDING: u16 = 10;
+
         let project = self.project(projects);
         let name = self.description_text();
-        button(
+        let entry = button(
             row![
                 column![
                     text(name)
@@ -248,17 +257,15 @@ impl TimeEntry {
                         .wrapping(text::Wrapping::None),
                     project.project_badge(None)
                 ],
-                icon_button(iced_fonts::Bootstrap::PlayFill)
-                    .style(play_button)
-                    .on_press_with(|| TimeEntryMessage::Duplicate(self.clone()))
-                    .width(28),
+                // Kept free for the play button shown on hover
+                horizontal_space().width(PLAY_WIDTH),
                 // The right edge matches the day total, see `day_group`.
-                // 50 is too narrow for 10+ hours.
-                container(text(self.duration_string())).align_right(60)
+                container(text(self.duration_string()))
+                    .align_right(DURATION_WIDTH)
             ]
-            .spacing(10)
+            .spacing(GAP)
             .padding(iced::Padding {
-                right: 10f32,
+                right: GAP.into(),
                 ..iced::Padding::default()
             })
             .align_y(Vertical::Center),
@@ -266,9 +273,29 @@ impl TimeEntry {
         .on_press_with(|| TimeEntryMessage::Edit(self.clone()))
         .clip(true)
         .style(|theme, status| {
-            button::text(theme, status).with_background(repaint_marker(self.id))
-        })
-        .into()
+            // The marker changes with hover too: tiny-skia pads the damage of
+            // a changed quad, but not of the play button's layer, which at
+            // some scale factors erases the separator below the row
+            let idle = status == button::Status::Active;
+            button::text(theme, status)
+                .with_background(repaint_marker((self.id, idle)))
+        });
+        let play = icon_button(iced_fonts::Bootstrap::PlayFill)
+            .style(play_button)
+            .on_press_with(|| TimeEntryMessage::Duplicate(self.clone()))
+            .width(PLAY_WIDTH);
+        // `hover` lays this over the whole row, so it shows with the cursor
+        // anywhere on the entry; the padding puts it over the free space
+        hover(
+            entry,
+            container(play)
+                .align_right(Length::Fill)
+                .center_y(Length::Fill)
+                .padding(iced::Padding {
+                    right: (BUTTON_PADDING + GAP + DURATION_WIDTH + GAP).into(),
+                    ..iced::Padding::default()
+                }),
+        )
     }
 }
 
@@ -280,7 +307,14 @@ mod test {
     use std::fmt::Debug;
     use std::hash::Hash;
 
-    use super::TimeEntry;
+    use iced::advanced::layout::{Layout, Limits};
+    use iced::advanced::widget::Tree;
+    use iced::advanced::{clipboard, renderer, Shell};
+    use iced::{mouse, Element, Event, Point, Rectangle, Size, Theme};
+    use iced_tiny_skia::graphics::damage;
+    use iced_tiny_skia::Layer;
+
+    use super::{TimeEntry, TimeEntryMessage};
     use crate::test::test_client;
     use crate::ExtendedMe;
 
@@ -292,6 +326,110 @@ mod test {
         };
         let json = serde_json::to_value(&entry).expect("serializes");
         assert!(json.get("at").is_none());
+    }
+
+    fn child(layout: Layout<'_>, i: usize) -> Layout<'_> {
+        layout.children().nth(i).expect("child")
+    }
+
+    const SIZE: Size = Size::new(500.0, 500.0);
+
+    fn test_renderer() -> iced::Renderer {
+        iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
+            iced::Font::DEFAULT,
+            16.into(),
+        ))
+    }
+
+    fn lay_out(
+        view: &Element<'_, TimeEntryMessage>,
+    ) -> (Tree, iced::advanced::layout::Node) {
+        let mut tree = Tree::new(view);
+        let node = view.as_widget().layout(
+            &mut tree,
+            &test_renderer(),
+            &Limits::new(Size::ZERO, SIZE),
+        );
+        (tree, node)
+    }
+
+    #[test]
+    fn hover_damages_past_the_row_edges() {
+        let entry = TimeEntry::default();
+        let view = entry.view(&[]);
+        let (tree, node) = lay_out(&view);
+        let layers = |cursor| {
+            let mut renderer = test_renderer();
+            view.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &Theme::Dracula,
+                &renderer::Style::default(),
+                Layout::new(&node),
+                cursor,
+                &Rectangle::with_size(SIZE),
+            );
+            let iced::Renderer::Secondary(mut renderer) = renderer else {
+                unreachable!("built as tiny-skia")
+            };
+            renderer.layers().to_vec()
+        };
+
+        let over = mouse::Cursor::Available(Point::new(5.0, 5.0));
+        let damage = damage::diff(
+            &layers(mouse::Cursor::Unavailable),
+            &layers(over),
+            |layer| vec![layer.bounds],
+            Layer::damage,
+        );
+        // Else the separator below the row is erased at some scale factors
+        let bottom = node.bounds().height;
+        assert!(damage.iter().any(|r| r.y + r.height > bottom));
+    }
+
+    #[test]
+    fn play_button_covers_the_space_kept_for_it() {
+        let entry = TimeEntry::default();
+        let mut view = entry.view(&[]);
+        let renderer = test_renderer();
+        let (mut tree, node) = lay_out(&view);
+        let layout = Layout::new(&node);
+
+        // hover: [row button, container of the play button]
+        let space = child(child(child(layout, 0), 0), 1).bounds();
+        let play = child(child(layout, 1), 0).bounds();
+        assert_eq!(
+            (play.x, play.width, play.center_y()),
+            (space.x, space.width, space.center_y())
+        );
+
+        let mut click = |at: Point| {
+            let mut messages = Vec::new();
+            for event in [
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                view.as_widget_mut().on_event(
+                    &mut tree,
+                    Event::Mouse(event),
+                    layout,
+                    mouse::Cursor::Available(at),
+                    &renderer,
+                    &mut clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                    &Rectangle::with_size(SIZE),
+                );
+            }
+            messages
+        };
+        assert!(matches!(
+            click(play.center())[..],
+            [TimeEntryMessage::Duplicate(_)]
+        ));
+        assert!(matches!(
+            click(Point::new(play.x - 1.0, play.center_y()))[..],
+            [TimeEntryMessage::Edit(_)]
+        ));
     }
 
     #[tokio::test]

@@ -4842,6 +4842,7 @@ dependencies = [
  "iced",
  "iced_aw",
  "iced_fonts 0.2.1",
+ "iced_tiny_skia",
  "interprocess",
  "itertools",
  "log",

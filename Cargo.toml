@@ -20,6 +20,10 @@ serde_json = "1.0.128"
 sys-locale = "0.3.1"
 tokio = { version = "1.45.1", features = ["fs", "time", "macros", "rt-multi-thread", "sync"] }
 
+[dev-dependencies]
+# In the tree through iced already: a widget test needs a renderer
+iced_tiny_skia = "0.13"
+
 [package]
 categories = ["gui"]
 description = "A simple GUI for Toggl tracker API that runs on any platform."
