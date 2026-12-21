@@ -1,7 +1,9 @@
 use chrono::{DateTime, Duration, Local};
 use iced::alignment::Vertical;
-use iced::widget::{button, column, container, row, text};
-use iced::{Element, Length};
+use iced::widget::{
+    button, column, container, horizontal_space, hover, row, text, Space,
+};
+use iced::{Element, Length, Padding};
 use log::debug;
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -238,9 +240,21 @@ impl TimeEntry {
     }
 
     pub fn view(&self, projects: &[Project]) -> Element<'_, TimeEntryMessage> {
+        const PLAY_WIDTH: f32 = 28.0;
+        // 50 is too narrow for 10+ hours.
+        const DURATION_WIDTH: f32 = 60.0;
+        const SPACING: f32 = 10.0;
+        // The right edge matches the day total, see `day_group`.
+        const PADDING: Padding = Padding {
+            top: 0.0,
+            right: 10.0,
+            bottom: 0.0,
+            left: 0.0,
+        };
+
         let project = self.project(projects);
         let name = self.description_text();
-        button(
+        let entry = button(
             row![
                 column![
                     text(name)
@@ -248,27 +262,35 @@ impl TimeEntry {
                         .wrapping(text::Wrapping::None),
                     project.project_badge(None)
                 ],
-                icon_button(iced_fonts::Bootstrap::PlayFill)
-                    .style(play_button)
-                    .on_press_with(|| TimeEntryMessage::Duplicate(self.clone()))
-                    .width(28),
-                // The right edge matches the day total, see `day_group`.
-                // 50 is too narrow for 10+ hours.
-                container(text(self.duration_string())).align_right(60)
+                // The play button shows up here, see `duplicate` below.
+                Space::with_width(PLAY_WIDTH),
+                container(text(self.duration_string()))
+                    .align_right(DURATION_WIDTH)
             ]
-            .spacing(10)
-            .padding(iced::Padding {
-                right: 10f32,
-                ..iced::Padding::default()
-            })
+            .spacing(SPACING)
+            .padding(PADDING)
             .align_y(Vertical::Center),
         )
         .on_press_with(|| TimeEntryMessage::Edit(self.clone()))
         .clip(true)
         .style(|theme, status| {
             button::text(theme, status).with_background(repaint_marker(self.id))
-        })
-        .into()
+        });
+        // Drawn over the entry only while the cursor is on it. It takes clicks
+        // first, so a click on the button does not open the editor.
+        let duplicate = row![
+            horizontal_space(),
+            icon_button(iced_fonts::Bootstrap::PlayFill)
+                .style(play_button)
+                .on_press_with(|| TimeEntryMessage::Duplicate(self.clone()))
+                .width(PLAY_WIDTH),
+            Space::with_width(DURATION_WIDTH),
+        ]
+        .spacing(SPACING)
+        .padding(PADDING)
+        .height(Length::Fill)
+        .align_y(Vertical::Center);
+        hover(entry, duplicate)
     }
 }
 

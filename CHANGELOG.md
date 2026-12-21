@@ -3,6 +3,7 @@
 * feature: changes made in other Toggl clients show up by themselves if `sync_url` is set (see README)
 * feature: click the time of the running entry to edit its duration (`123` means 1h23m), the start time moves to match
 * feature: the tray icon tooltip shows the running entry and its project
+* change: the play button of a history entry shows only while the cursor is over the entry
 * feature: per-user Windows installer script (Inno Setup)
 * change: no console window on Windows; release builds no longer print CLI output there
 * change: render with tiny-skia by default to use much less memory; set `ICED_BACKEND=wgpu` to get GPU rendering back
